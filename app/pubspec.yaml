@@ -1,0 +1,52 @@
+name: ai_pharmacy
+description: "AI Pharmacy – ứng dụng bán thuốc tích hợp AI nhận diện đơn thuốc."
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.13.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # --- Core ---
+  # State management: đơn giản, phù hợp MVP.
+  provider: ^6.1.2
+  # Gọi REST API đến Core Backend (không gọi MySQL trực tiếp — mục 53).
+  http: ^1.2.2
+  # Lưu token & thông tin đăng nhập.
+  shared_preferences: ^2.3.3
+  # Upload ảnh đơn thuốc (mục 34).
+  image_picker: ^1.1.2
+  # Lấy ảnh từ camera/memory để upload.
+  path_provider: ^2.1.4
+  # Định dạng tiền tệ kiểu Việt Nam: 40.000đ
+  intl: ^0.19.0
+  # Điều hướng có tên.
+  go_router: ^14.6.1
+  # Icon.
+  cupertino_icons: ^1.0.8
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/images/home_hero_desktop.jpg
+    - assets/images/brand_logo.jpg
+  fonts:
+    - family: BeVietnamPro
+      fonts:
+        - asset: assets/fonts/BeVietnamPro-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/BeVietnamPro-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/BeVietnamPro-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/BeVietnamPro-Bold.ttf
+          weight: 700

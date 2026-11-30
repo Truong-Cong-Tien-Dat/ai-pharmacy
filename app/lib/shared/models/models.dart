@@ -1,0 +1,685 @@
+/// Models phía app, ánh xạ từ JSON của Core Backend.
+///
+/// Mọi field có kiểm tra kiểu và giá trị mặc định hợp lý: dữ liệu từ mạng
+/// không đáng tin hoàn toàn, thiếu field không được làm sập app.
+library;
+
+class UserProfile {
+  const UserProfile({
+    required this.id,
+    required this.fullName,
+    required this.email,
+    this.phone,
+    this.address,
+    this.role = 'USER',
+  });
+
+  final int id;
+  final String fullName;
+  final String email;
+  final String? phone;
+  final String? address;
+  final String role;
+
+  bool get isAdmin => role == 'ADMIN';
+  bool get isPharmacist => role == 'PHARMACIST';
+
+  factory UserProfile.fromJson(Map<String, dynamic> json) => UserProfile(
+    id: _asInt(json['id']),
+    fullName: json['full_name']?.toString() ?? '',
+    email: json['email']?.toString() ?? '',
+    phone: json['phone']?.toString(),
+    address: json['address']?.toString(),
+    role: json['role']?.toString() ?? 'USER',
+  );
+}
+
+class MedicineCategory {
+  const MedicineCategory({
+    required this.id,
+    required this.name,
+    this.description,
+    this.medicineCount = 0,
+  });
+
+  final int id;
+  final String name;
+  final String? description;
+  final int medicineCount;
+
+  factory MedicineCategory.fromJson(Map<String, dynamic> json) =>
+      MedicineCategory(
+        id: _asInt(json['id']),
+        name: json['name']?.toString() ?? '',
+        description: json['description']?.toString(),
+        medicineCount: _asInt(json['medicine_count']),
+      );
+}
+
+/// Buyer-specific preview; purchase endpoints always recheck this policy.
+class PurchaseEligibility {
+  const PurchaseEligibility({
+    required this.canPurchase,
+    required this.unit,
+    required this.purchaseLimitEnabled,
+    required this.alreadyPurchased,
+    this.reasonCode,
+    this.message,
+    this.maxQuantity,
+    this.periodDays,
+    this.remainingQuantity,
+    this.nextEligibleLocalAt,
+  });
+
+  final bool canPurchase;
+  final String unit;
+  final bool purchaseLimitEnabled;
+  final int alreadyPurchased;
+  final String? reasonCode;
+  final String? message;
+  final int? maxQuantity;
+  final int? periodDays;
+  final int? remainingQuantity;
+  final String? nextEligibleLocalAt;
+
+  factory PurchaseEligibility.fromJson(Map<String, dynamic> json) =>
+      PurchaseEligibility(
+        canPurchase: json['can_purchase'] == true,
+        unit: json['unit']?.toString() ?? '',
+        purchaseLimitEnabled: json['purchase_limit_enabled'] == true ||
+            json['purchase_limit_enabled'] == 1,
+        alreadyPurchased: _asInt(json['already_purchased']),
+        reasonCode: json['reason_code']?.toString(),
+        message: json['message']?.toString(),
+        maxQuantity: json['max_quantity'] == null
+            ? null
+            : _asInt(json['max_quantity']),
+        periodDays: json['period_days'] == null
+            ? null
+            : _asInt(json['period_days']),
+        remainingQuantity: json['remaining_quantity'] == null
+            ? null
+            : _asInt(json['remaining_quantity']),
+        nextEligibleLocalAt: json['next_eligible_local_at']?.toString(),
+      );
+}
+
+class Medicine {
+  const Medicine({
+    required this.id,
+    required this.name,
+    required this.price,
+    required this.stock,
+    this.genericName,
+    this.brandName,
+    this.dosage,
+    this.unit = 'Hộp',
+    this.description,
+    this.imageUrl,
+    this.categoryId,
+    this.categoryName,
+    this.saleClassification = 'UNKNOWN',
+    this.onlineSaleAllowed = false,
+    this.purchaseLimitEnabled = false,
+    this.maxPurchaseQuantity,
+    this.purchaseLimitDays,
+    this.restrictionReason,
+    this.dosageForm,
+  });
+
+  final int id;
+  final String name;
+  final double price;
+  final int stock;
+  final String? genericName;
+  final String? brandName;
+  final String? dosage;
+  final String unit;
+  final String? description;
+  final String? imageUrl;
+  final int? categoryId;
+  final String? categoryName;
+  final String saleClassification;
+  final bool onlineSaleAllowed;
+  final bool purchaseLimitEnabled;
+  final int? maxPurchaseQuantity;
+  final int? purchaseLimitDays;
+  final String? restrictionReason;
+  final String? dosageForm;
+
+  /// Chỉ hiển thị lý do có thể đọc được; mã nội bộ vẫn ở dữ liệu API.
+  String? get customerRestrictionReason {
+    final value = restrictionReason?.trim();
+    if (value == null || value.isEmpty ||
+        RegExp(r'^[A-Z0-9_:-]+$').hasMatch(value)) {
+      return null;
+    }
+    return value;
+  }
+
+  bool get inStock => stock > 0;
+  bool get canPurchaseOnline =>
+      saleClassification == 'OTC' && onlineSaleAllowed && inStock;
+
+  /// Kho không đủ số lượng yêu cầu (mục 49).
+  bool exceedsStock(int quantity) => quantity > stock;
+
+  /// Tên hiển thị gọn: "Paracetamol Stella 500mg".
+  String get displayName {
+    if (dosage == null || dosage!.isEmpty) return name;
+    return name.contains(dosage!) ? name : '$name $dosage';
+  }
+
+  factory Medicine.fromJson(Map<String, dynamic> json) => Medicine(
+    id: _asInt(json['id']),
+    name: json['name']?.toString() ?? '',
+    price: _asDouble(json['price']),
+    stock: _asInt(json['stock']),
+    genericName: json['generic_name']?.toString(),
+    brandName: json['brand_name']?.toString(),
+    dosage: json['dosage']?.toString(),
+    unit: json['unit']?.toString() ?? 'Hộp',
+    description: json['description']?.toString(),
+    imageUrl: json['image_url']?.toString(),
+    categoryId: json['category_id'] == null
+        ? null
+        : _asInt(json['category_id']),
+    categoryName: json['category_name']?.toString(),
+    saleClassification: json['sale_classification']?.toString() ?? 'UNKNOWN',
+    onlineSaleAllowed: json['online_sale_allowed'] == true ||
+        json['online_sale_allowed'] == 1,
+    purchaseLimitEnabled: json['purchase_limit_enabled'] == true ||
+        json['purchase_limit_enabled'] == 1,
+    maxPurchaseQuantity: json['max_purchase_quantity'] == null
+        ? null
+        : _asInt(json['max_purchase_quantity']),
+    purchaseLimitDays: json['purchase_limit_days'] == null
+        ? null
+        : _asInt(json['purchase_limit_days']),
+    restrictionReason: json['restriction_reason']?.toString(),
+    dosageForm: json['dosage_form']?.toString(),
+  );
+}
+
+class CartItem {
+  const CartItem({
+    required this.id,
+    required this.medicineId,
+    required this.name,
+    required this.quantity,
+    required this.price,
+    required this.stock,
+    this.unit = 'Hộp',
+    this.imageUrl,
+  });
+
+  final int id;
+  final int medicineId;
+  final String name;
+  final int quantity;
+  final double price;
+  final int stock;
+  final String unit;
+  final String? imageUrl;
+
+  double get totalPrice => price * quantity;
+
+  /// Số lượng trong giỏ vượt tồn kho — backend cũng sẽ chặn khi checkout.
+  bool get exceedsStock => quantity > stock;
+
+  factory CartItem.fromJson(Map<String, dynamic> json) => CartItem(
+    id: _asInt(json['id']),
+    medicineId: _asInt(json['medicine_id']),
+    name: json['name']?.toString() ?? '',
+    quantity: _asInt(json['quantity'], fallback: 1),
+    price: _asDouble(json['price']),
+    stock: _asInt(json['stock']),
+    unit: json['unit']?.toString() ?? 'Hộp',
+    imageUrl: json['image_url']?.toString(),
+  );
+}
+
+class Cart {
+  const Cart({this.items = const [], this.totalItems = 0, this.totalPrice = 0});
+
+  final List<CartItem> items;
+  final int totalItems;
+  final double totalPrice;
+
+  bool get isEmpty => items.isEmpty;
+
+  /// Có sản phẩm nào vượt tồn kho không -> cảnh báo trước khi checkout.
+  bool get hasStockIssue => items.any((item) => item.exceedsStock);
+
+  factory Cart.fromJson(Map<String, dynamic> json) {
+    final rawItems = json['items'];
+    return Cart(
+      items: rawItems is List
+          ? rawItems
+                .whereType<Map<String, dynamic>>()
+                .map(CartItem.fromJson)
+                .toList()
+          : const [],
+      totalItems: _asInt(json['total_items']),
+      totalPrice: _asDouble(json['total_price']),
+    );
+  }
+}
+
+class OrderItem {
+  const OrderItem({
+    required this.id,
+    required this.medicineName,
+    required this.quantity,
+    required this.unitPrice,
+    required this.totalPrice,
+    this.medicineId,
+  });
+
+  final int id;
+  final String medicineName;
+  final int quantity;
+  final double unitPrice;
+  final double totalPrice;
+  final int? medicineId;
+
+  factory OrderItem.fromJson(Map<String, dynamic> json) => OrderItem(
+    id: _asInt(json['id']),
+    medicineName: json['medicine_name']?.toString() ?? '',
+    quantity: _asInt(json['quantity'], fallback: 1),
+    unitPrice: _asDouble(json['unit_price']),
+    totalPrice: _asDouble(json['total_price']),
+    medicineId: json['medicine_id'] == null
+        ? null
+        : _asInt(json['medicine_id']),
+  );
+}
+
+class Order {
+  const Order({
+    required this.id,
+    required this.status,
+    required this.totalAmount,
+    required this.createdAt,
+    this.orderNo = '',
+    this.source = '',
+    this.shippingAddress,
+    this.prescriptionId,
+    this.paymentStatus,
+    this.items = const [],
+  });
+
+  final int id;
+  final String orderNo;
+  final String status;
+  final double totalAmount;
+  final String createdAt;
+  final String source;
+  final String? shippingAddress;
+  final int? prescriptionId;
+  final String? paymentStatus;
+  final List<OrderItem> items;
+
+  static const String statusDraft = 'DRAFT';
+  static const String statusPendingPayment = 'PENDING_PAYMENT';
+  static const String statusPaid = 'PAID';
+  static const String statusProcessing = 'PROCESSING';
+  static const String statusCompleted = 'COMPLETED';
+  static const String statusCancelled = 'CANCELLED';
+
+  bool get isDraft => status == statusDraft;
+  bool get isPendingPayment => status == statusPendingPayment;
+
+  /// Có thể thanh toán được không (mục 14).
+  bool get canPay => status == statusPendingPayment;
+
+  /// Đơn đến từ AI prescription hay từ giỏ hàng.
+  bool get fromPrescription => prescriptionId != null;
+
+  String get statusLabel => switch (status) {
+    statusDraft => 'Nháp',
+    statusPendingPayment => 'Chờ thanh toán',
+    statusPaid => 'Đã thanh toán',
+    statusProcessing => 'Đang xử lý',
+    statusCompleted => 'Hoàn tất',
+    statusCancelled => 'Đã huỷ',
+    _ => status,
+  };
+
+  String? get paymentStatusLabel => switch (paymentStatus) {
+    'SUCCESS' => 'Thành công',
+    'PENDING' => 'Đang xử lý',
+    'FAILED' => 'Thất bại',
+    null => null,
+    _ => 'Không xác định',
+  };
+
+  factory Order.fromJson(Map<String, dynamic> json) {
+    final rawItems = json['items'];
+    return Order(
+      id: _asInt(json['id']),
+      orderNo: json['order_no']?.toString() ?? '',
+      status: json['status']?.toString() ?? statusDraft,
+      totalAmount: _asDouble(json['total_amount']),
+      createdAt: json['created_at']?.toString() ?? '',
+      source: json['source']?.toString() ?? '',
+      shippingAddress: json['shipping_address']?.toString(),
+      prescriptionId: json['prescription_id'] == null
+          ? null
+          : _asInt(json['prescription_id']),
+      paymentStatus: json['payment_status']?.toString(),
+      items: rawItems is List
+          ? rawItems
+                .whereType<Map<String, dynamic>>()
+                .map(OrderItem.fromJson)
+                .toList()
+          : const [],
+    );
+  }
+}
+
+/// Sản phẩm AI gợi ý khi dòng thuốc không khớp chính xác (mục 12).
+class MedicineSuggestion {
+  const MedicineSuggestion({
+    required this.medicineId,
+    required this.name,
+    required this.price,
+    required this.stock,
+    this.matchScore = 0,
+    this.saleClassification = 'UNKNOWN',
+    this.onlineSaleAllowed = false,
+  });
+
+  final int medicineId;
+  final String name;
+  final double price;
+  final int stock;
+  final double matchScore;
+  final String saleClassification;
+  final bool onlineSaleAllowed;
+
+  bool get canPurchaseOnline =>
+      saleClassification == 'OTC' && onlineSaleAllowed && stock > 0;
+
+  factory MedicineSuggestion.fromJson(Map<String, dynamic> json) =>
+      MedicineSuggestion(
+        medicineId: _asInt(json['medicine_id']),
+        name: json['name']?.toString() ?? '',
+        price: _asDouble(json['price']),
+        stock: _asInt(json['stock']),
+        matchScore: _asDouble(json['match_score']),
+        saleClassification:
+            json['sale_classification']?.toString() ?? 'UNKNOWN',
+        onlineSaleAllowed: json['online_sale_allowed'] == true ||
+            json['online_sale_allowed'] == 1,
+      );
+}
+
+/// Một dòng trong kết quả quét đơn thuốc (mục 12, mục 22).
+class PrescriptionItem {
+  const PrescriptionItem({
+    required this.id,
+    required this.detectedName,
+    required this.detectedQuantity,
+    this.confirmedQuantity,
+    this.status = 'NOT_FOUND',
+    this.medicineId,
+    this.medicineName,
+    this.price,
+    this.stock,
+    this.unit,
+    this.imageUrl,
+    this.matchScore,
+    this.exceedsStock = false,
+    this.suggestions = const [],
+    this.rawText,
+    this.detectedStrength,
+    this.detectedUnit,
+    this.warnings = const [],
+    this.saleClassification = 'UNKNOWN',
+    this.onlineSaleAllowed = false,
+  });
+
+  final int id;
+
+  /// Tên AI đọc được từ đơn.
+  final String detectedName;
+  final int? detectedQuantity;
+
+  /// Số lượng sau khi người dùng chỉnh.
+  final int? confirmedQuantity;
+
+  /// MATCHED | PARTIAL_MATCH | NOT_FOUND | CONFIRMED | REJECTED
+  final String status;
+
+  final int? medicineId;
+  final String? medicineName;
+  final double? price;
+  final int? stock;
+  final String? unit;
+  final String? imageUrl;
+  final double? matchScore;
+
+  /// Kho không đủ số lượng yêu cầu (mục 49).
+  final bool exceedsStock;
+
+  final List<MedicineSuggestion> suggestions;
+  final String? rawText;
+  final String? detectedStrength;
+  final String? detectedUnit;
+  final List<String> warnings;
+  final String saleClassification;
+  final bool onlineSaleAllowed;
+
+  bool get canPurchaseOnline =>
+      saleClassification == 'OTC' && onlineSaleAllowed && (stock ?? 0) > 0;
+
+  /// Đã khớp được thuốc trong kho hay chưa.
+  bool get isMatched =>
+      medicineId != null &&
+      (status == 'MATCHED' ||
+          status == 'PARTIAL_MATCH' ||
+          status == 'CONFIRMED');
+
+  /// Người dùng đã bỏ dòng này.
+  bool get isRejected => status == 'REJECTED';
+
+  /// Dòng cần người dùng chọn sản phẩm thay thế.
+  bool get needsChoice => !isMatched && !isRejected;
+
+  bool get hasKnownQuantity =>
+      confirmedQuantity != null || detectedQuantity != null;
+
+  int get effectiveQuantity => confirmedQuantity ?? detectedQuantity ?? 0;
+
+  double get lineTotal => (price ?? 0) * effectiveQuantity;
+
+  PrescriptionItem copyWith({
+    int? confirmedQuantity,
+    int? medicineId,
+    bool clearMedicine = false,
+    String? status,
+    double? price,
+    int? stock,
+    String? unit,
+    String? saleClassification,
+    bool? onlineSaleAllowed,
+  }) => PrescriptionItem(
+    id: id,
+    detectedName: detectedName,
+    detectedQuantity: detectedQuantity,
+    confirmedQuantity: confirmedQuantity ?? this.confirmedQuantity,
+    status: status ?? this.status,
+    medicineId: clearMedicine ? null : (medicineId ?? this.medicineId),
+    medicineName: clearMedicine ? null : medicineName,
+    price: price ?? this.price,
+    stock: stock ?? this.stock,
+    unit: unit ?? this.unit,
+    imageUrl: imageUrl,
+    matchScore: matchScore,
+    exceedsStock: exceedsStock,
+    suggestions: suggestions,
+    rawText: rawText,
+    detectedStrength: detectedStrength,
+    detectedUnit: detectedUnit,
+    warnings: warnings,
+    saleClassification: clearMedicine
+        ? 'UNKNOWN'
+        : (saleClassification ?? this.saleClassification),
+    onlineSaleAllowed: clearMedicine
+        ? false
+        : (onlineSaleAllowed ?? this.onlineSaleAllowed),
+  );
+
+  factory PrescriptionItem.fromJson(Map<String, dynamic> json) {
+    final rawSuggestions = json['suggestions'];
+    return PrescriptionItem(
+      id: _asInt(json['id']),
+      detectedName: json['detected_name']?.toString() ?? '',
+      detectedQuantity: json['detected_quantity'] == null
+          ? null
+          : _asInt(json['detected_quantity']),
+      confirmedQuantity: json['confirmed_quantity'] == null
+          ? null
+          : _asInt(json['confirmed_quantity']),
+      status: json['status']?.toString() ?? 'NOT_FOUND',
+      medicineId: json['medicine_id'] == null
+          ? null
+          : _asInt(json['medicine_id']),
+      medicineName: json['medicine_name']?.toString(),
+      price: json['price'] == null ? null : _asDouble(json['price']),
+      stock: json['stock'] == null ? null : _asInt(json['stock']),
+      unit: json['unit']?.toString(),
+      imageUrl: json['image_url']?.toString(),
+      matchScore: json['match_score'] == null
+          ? null
+          : _asDouble(json['match_score']),
+      exceedsStock: json['exceeds_stock'] == true,
+      suggestions: rawSuggestions is List
+          ? rawSuggestions
+                .whereType<Map<String, dynamic>>()
+                .map(MedicineSuggestion.fromJson)
+                .toList()
+          : const [],
+      rawText: json['raw_text']?.toString(),
+      detectedStrength: json['detected_strength']?.toString(),
+      detectedUnit: json['detected_unit']?.toString(),
+      warnings: json['warnings'] is List
+          ? List<String>.from(json['warnings'] as List)
+          : const [],
+      saleClassification:
+          json['sale_classification']?.toString() ?? 'UNKNOWN',
+      onlineSaleAllowed: json['online_sale_allowed'] == true ||
+          json['online_sale_allowed'] == 1,
+    );
+  }
+}
+
+/// Kết quả quét một đơn thuốc (mục 21, mục 13).
+class Prescription {
+  const Prescription({
+    required this.id,
+    required this.status,
+    required this.estimatedTotal,
+    this.prescriptionNo = '',
+    this.imageUrl,
+    this.errorMessage,
+    this.createdAt = '',
+    this.matchedCount = 0,
+    this.availableCount = 0,
+    this.items = const [],
+    this.reviewStatus = 'PENDING_REVIEW',
+    this.contentVersion = 1,
+  });
+
+  final int id;
+  final String prescriptionNo;
+
+  /// UPLOADED | PROCESSING | PROCESSED | CONFIRMED | FAILED
+  final String status;
+
+  final double estimatedTotal;
+  final String? imageUrl;
+  final String? errorMessage;
+  final String createdAt;
+
+  /// Số dòng khớp được và còn hàng.
+  final int matchedCount;
+
+  /// Tổng số dòng người dùng chưa bỏ.
+  final int availableCount;
+
+  final List<PrescriptionItem> items;
+  final String reviewStatus;
+  final int contentVersion;
+
+  bool get isProcessing => status == 'PROCESSING';
+  bool get isProcessed => status == 'PROCESSED';
+  bool get isConfirmed => status == 'CONFIRMED';
+  bool get isFailed => status == 'FAILED';
+
+  /// Đơn chỉ khớp được một phần -> cần người dùng xử lý phần còn lại (mục 12).
+  bool get hasUnmatchedItems =>
+      items.any((item) => item.needsChoice || item.exceedsStock);
+
+  /// Có dòng nào dùng được để tạo đơn không.
+  bool get canCreateOrder =>
+      items.any((item) => item.isMatched && !item.exceedsStock);
+
+  /// Có gì cần báo cho người dùng biết trước khi xác nhận.
+  bool get hasWarnings => items.any(
+    (item) =>
+        item.exceedsStock ||
+        (item.matchScore != null && item.matchScore! < 0.9 && item.isMatched),
+  );
+
+  String get statusLabel => switch (status) {
+    'UPLOADED' => 'Đã tải lên',
+    'PROCESSING' => 'Đang xử lý',
+    'PROCESSED' => 'Đã nhận diện',
+    'CONFIRMED' => 'Đã xác nhận',
+    'FAILED' => 'Thất bại',
+    _ => status,
+  };
+
+  factory Prescription.fromJson(Map<String, dynamic> json) {
+    final rawItems = json['items'];
+    return Prescription(
+      id: _asInt(json['id'] ?? json['prescription_id']),
+      prescriptionNo: json['prescription_no']?.toString() ?? '',
+      status: json['status']?.toString() ?? 'UPLOADED',
+      estimatedTotal: _asDouble(json['estimated_total']),
+      imageUrl: json['image_url']?.toString(),
+      errorMessage: json['error_message']?.toString(),
+      createdAt: json['created_at']?.toString() ?? '',
+      matchedCount: _asInt(json['matched_count']),
+      availableCount: _asInt(json['available_count']),
+      reviewStatus: json['review_status']?.toString() ?? 'PENDING_REVIEW',
+      contentVersion: _asInt(json['content_version'], fallback: 1),
+      items: rawItems is List
+          ? rawItems
+                .whereType<Map<String, dynamic>>()
+                .map(PrescriptionItem.fromJson)
+                .toList()
+          : const [],
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Helper chuyển kiểu an toàn
+// ---------------------------------------------------------------------------
+
+int _asInt(Object? value, {int fallback = 0}) {
+  if (value is int) return value;
+  if (value is num) return value.toInt();
+  if (value is String) return int.tryParse(value) ?? fallback;
+  return fallback;
+}
+
+double _asDouble(Object? value, {double fallback = 0}) {
+  if (value is double) return value;
+  if (value is num) return value.toDouble();
+  if (value is String) return double.tryParse(value) ?? fallback;
+  return fallback;
+}

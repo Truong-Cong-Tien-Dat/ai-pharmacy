@@ -1,0 +1,51 @@
+# --- Flutter / Dart ---
+app/build/
+app/.dart_tool/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/.packages
+app/pubspec.lock
+backend/build/
+backend/.dart_frog/
+backend/.dart_tool/
+backend/pubspec.lock
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+*.ses
+
+# --- Bảo mật: KHÔNG BAO GIỜ commit ---
+backend/.env
+ai_service/.env
+*.pem
+*.key
+.env
+
+# --- Dữ liệu sinh tự động (có thể tạo lại bằng app.synthetic) ---
+ai_service/data/
+ai_service/models/
+*.pt
+*.pth
+*.onnx
+
+# --- Ghi chạy dev ---
+.logs/
+.run/
+backend/storage/
+.local/
+*.sql.gz
+
+# --- IDE ---
+.idea/
+.vscode/
+*.iml
+*.swp
+
+# --- OS ---
+.DS_Store
+Thumbs.db

@@ -1,0 +1,33 @@
+include: package:dart_frog_lint/recommended.yaml
+
+analyzer:
+  exclude:
+    - .dart_frog/**
+    - build/**
+  language:
+    strict-casts: true
+    strict-raw-types: true
+
+linter:
+  rules:
+    # Bắt buộc viết doc cho MỌI field/cả private là quá nặng cho project
+    # này. Tài liệu vẫn được viết cho class và method public, đủ để người
+    # đọc hiểu ý đồ thiết kế.
+    public_member_api_docs: false
+
+    # Dart ưu tiên package import khi import từ package khác; trong repo này
+    # các route hay import tương đối vì bám theo cấu trúc thư mục feature.
+    always_use_package_imports: false
+
+    # Route xử lý nhiều HTTP method nên `default` là bắt buộc, không phải lỗi.
+    no_default_cases: false
+
+    # Cho phép ghi rõ giá trị mặc định để tham số tự tài liệu hoá.
+    avoid_redundant_argument_values: false
+
+    # `switch` trên enum nên đặt default để an toàn khi enum được thêm mới.
+    always_put_required_named_parameters_first: true
+
+    # Kiểu suy luận cho 1.0 có thể viết `1`; giữ nguyên 1.0 rõ ý hơn.
+    prefer_int_literals: false
+

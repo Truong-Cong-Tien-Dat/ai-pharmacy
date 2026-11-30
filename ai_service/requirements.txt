@@ -1,0 +1,23 @@
+# Core requirements — chạy được ngay sau khi cài
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+python-multipart>=0.0.12
+pydantic>=2.9.0
+Pillow>=10.4.0
+
+# --- OCR engines (mục 41) ---
+#
+# RapidOCR là mặc định: chạy trên ONNX Runtime, model đóng gói sẵn (~15 MB),
+# không cần torch. Nhờ vậy `pip install -r requirements.txt` là đủ để quét
+# đơn thuốc thật, không cài thêm gì nữa.
+#
+# VietOCR đọc tiếng Việt tốt hơn nhưng cần torch (nặng vài GB), nên không
+# đưa vào đây. Cài riêng nếu cần chất lượng cao hơn:
+#   pip install -r requirements-ai.txt
+rapidocr-onnxruntime>=1.3.0
+
+# --- YOLO (mục 40) ---
+# ultralytics>=8.3.0
+#
+# --- OCR thay thế (cũng cần torch) ---
+# easyocr>=1.7.2

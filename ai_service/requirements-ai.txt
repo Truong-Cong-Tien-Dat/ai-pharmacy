@@ -1,0 +1,26 @@
+# Model AI (mục 39-45) — cài riêng vì rất nặng.
+#
+# Sau khi cài file này, tải model theo hướng dẫn:
+#
+# 1. YOLOv8 fine-tune trên dataset đơn thuốc (mục 40-45):
+#      yolo detect train data=yolo_dataset/images \
+#                  model=yolov8n.pt \
+#                  epochs=100 imgsz=640
+#      Sau đó đặt weights tốt nhất vào:
+#        models/yolov8n_medicine.pt
+#
+# 2. VietOCR (mục 41):
+#      git clone https://github.com/PaddlePaddle/VietOCR.git
+#      wget -P models/vietocr https://vietocr.net/weights/...
+#      Hoặc dùng mô hình detect+recognize mặc định.
+#      Cấu trúc thư mục mong đợi:
+#        models/vietocr/config.yml
+#        models/vietocr/weights.pth
+#
+# Không cài file này thì service vẫn chạy và vẫn OCR được nhờ RapidOCR
+# (đã nằm trong requirements.txt). Cài thêm chỉ để nâng chất lượng.
+
+ultralytics>=8.3.0
+vietocr>=5.0.0
+easyocr>=1.7.2
+opencv-python-headless>=4.10.0

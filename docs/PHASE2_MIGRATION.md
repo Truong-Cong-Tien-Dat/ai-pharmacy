@@ -1,0 +1,9 @@
+# Phase 2 migration 002
+
+`db/migrations/002_phase2.sql` is forward only. It was applied to `ai_pharmacy_test` through `scripts/apply_test_migration.py`, which requires an explicit `MYSQL_DATABASE=ai_pharmacy_test`, verifies `SELECT DATABASE()` and checks duplicate prescription orders before adding the unique key. Do not run it against `ai_pharmacy`; no main database migration was performed.
+
+The migration conservatively marks every existing medicine `UNKNOWN`, adds classification provenance and dosage form, pharmacist review state/version/reviewer/reason, OCR row fields with nullable detected quantity, order item snapshots, a review audit table and a unique non-null `orders.prescription_id`. It preserves existing rows. MySQL DDL may partially commit on failure: inspect `information_schema` before any retry. The script refuses a detected prior or partial run. Any production rollout needs a separately reviewed backup, duplicate audit, qualification of real product classifications, migration plan and explicit authorization.
+
+The test seed's search-key triggers could not be created because MySQL returned ERROR 1419. Their only identified purpose is normalizing `medicines.search_key` on insert/name update. The medicine repository now maintains that value in application writes; integration tests verified insert and rename without triggers. Trigger creation remains technical debt before final acceptance. Do not grant SUPER or change global MySQL settings as a workaround.
+
+The current MySQL application account can access both test and main databases. A dedicated test account restricted to `ai_pharmacy_test` is recommended before broader test automation. Until then every write test must attest the actual backend database through `/health` and direct `SELECT DATABASE()`; migration scripts use direct SQL attestation. Keep `backend/.env` unchanged and pass `MYSQL_DATABASE=ai_pharmacy_test` explicitly to test processes.
