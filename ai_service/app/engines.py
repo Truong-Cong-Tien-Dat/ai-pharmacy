@@ -83,32 +83,234 @@ def split_into_text_lines(text: str) -> list[str]:
     return lines
 
 
-def segment_text_lines(image) -> list:
-    """Conservative horizontal line crops for VietOCR recognition.
+def segment_row_lines(image) -> list[list]:
+    """Tách vùng `medicine_row` thành từng dòng visual, mỗi dòng gồm các ô/cụm chữ từ trái sang phải.
 
-    This is a Phase 2 baseline, not a trained layout detector. The original
-    row image is retained when segmentation is uncertain.
+    Dùng nền cục bộ (morphological closing) để chịu được bóng đổ góc/nếp gấp giấy không đều,
+    X-split cột trước rồi Y-split dòng bên trong từng cột theo đúng thứ tự đọc.
     """
+    import cv2
     import numpy as np
 
     gray = np.asarray(image.convert("L"))
-    ink = (gray < 185).sum(axis=1) >= max(2, image.width // 200)
-    bands = []
-    start = None
-    for y, active in enumerate(ink):
-        if active and start is None:
-            start = y
-        if start is not None and (not active or y == len(ink) - 1):
-            end = y if not active else y + 1
-            if end - start >= 6:
-                bands.append((max(0, start - 3), min(image.height, end + 3)))
-            start = None
-    return [image.crop((0, top, image.width, bottom)) for top, bottom in bands] or [image]
+    h, w = gray.shape
+    if h < 12 or w < 12:
+        return [[image]]
+
+    # Ước lượng nền giấy cục bộ: nét chữ tối bị closing lấp sạch nên nền bóng tối vẫn tách rõ chữ.
+    local_bg = cv2.morphologyEx(
+        gray,
+        cv2.MORPH_CLOSE,
+        cv2.getStructuringElement(cv2.MORPH_RECT, (25, 15)),
+    )
+    ink = (local_bg.astype(np.int16) - gray.astype(np.int16)) >= 22
+
+    # Ngưỡng col_sum >= 3 bỏ qua các đường kẻ ngang 1-2px bị xoay nghiêng trong bảng.
+    col_sum = ink.sum(axis=0)
+    col_active = (col_sum >= 3) & (col_sum < max(12, int(h * 0.72)))
+    col_gap = max(16, min(24, h // 2))
+
+    x_ranges: list[tuple[int, int]] = []
+    start_x: int | None = None
+    last_x: int | None = None
+    for x, active in enumerate(col_active):
+        if active:
+            if start_x is None:
+                start_x = x
+            last_x = x
+        elif start_x is not None and last_x is not None and (x - last_x) >= col_gap:
+            if last_x + 1 - start_x >= 4:
+                x_ranges.append((max(0, start_x - 4), min(w, last_x + 5)))
+            start_x = None
+            last_x = None
+    if start_x is not None and last_x is not None and (last_x + 1 - start_x >= 4):
+        x_ranges.append((max(0, start_x - 4), min(w, last_x + 5)))
+
+    if not x_ranges:
+        return [[image]]
+
+    cells: list[tuple[int, int, int, int, object]] = []
+    for x1, x2 in x_ranges:
+        cw = x2 - x1
+        sub_ink = ink[:, x1:x2]
+        row_sum = sub_ink.sum(axis=1)
+        row_active = (row_sum >= 2) & (row_sum < max(8, int(cw * 0.72)))
+        y_start: int | None = None
+        for y, active in enumerate(row_active):
+            if active and y_start is None:
+                y_start = y
+            if y_start is not None and (not active or y == h - 1):
+                y_end = y if not active else y + 1
+                span_h = y_end - y_start
+                # Bỏ qua dải kẻ ngang mỏng bị lẫn ở rìa trên/dưới crop.
+                if span_h >= 11 or (span_h >= 8 and cw < 120):
+                    cy1 = max(0, y_start - 3)
+                    cy2 = min(h, y_end + 3)
+                    cells.append((cy1, cy2, x1, x2, image.crop((x1, cy1, x2, cy2))))
+                y_start = None
+
+    if not cells:
+        return [[image]]
+
+    cells.sort(key=lambda c: ((c[0] + c[1]) / 2.0, c[2]))
+    grouped: list[list[tuple[int, int, int, int, object]]] = []
+    for cell in cells:
+        cy = (cell[0] + cell[1]) / 2.0
+        placed = False
+        for grp in grouped:
+            grp_cy = sum((c[0] + c[1]) / 2.0 for c in grp) / len(grp)
+            if abs(cy - grp_cy) <= 14.0:
+                grp.append(cell)
+                placed = True
+                break
+        if not placed:
+            grouped.append([cell])
+
+    for grp in grouped:
+        grp.sort(key=lambda c: c[2])
+
+    return [[c[4] for c in grp] for grp in grouped]
+
+
+def segment_text_lines(image) -> list:
+    """Tách crop thành danh sách đoạn ảnh theo thứ tự đọc từ trên xuống, trái sang phải."""
+    return [span for line_spans in segment_row_lines(image) for span in line_spans]
 
 
 # ---------------------------------------------------------------------------
 # Stage 1: YOLOv8 — detect dòng thuốc
 # ---------------------------------------------------------------------------
+
+
+def auto_crop_document(image):
+    """Tự động cắt gọn vùng tờ đơn thuốc khi ảnh chụp có nền tối/hoa văn bao quanh rộng.
+
+    Chỉ kích hoạt khi viền ảnh có nền ngoài tờ giấy rõ rệt và vùng đơn thuốc chiếm
+    < 80% diện tích ảnh gốc, để không ảnh hưởng các ảnh scan tràn viền như `dataset_v1`.
+    Trả về `(cropped_or_original, (offset_x, offset_y), did_crop)`.
+    """
+    import cv2
+    import numpy as np
+
+    arr = np.asarray(image)
+    h, w = arr.shape[:2]
+    if h < 120 or w < 120:
+        return image, (0, 0), False
+
+    gray = cv2.cvtColor(arr, cv2.COLOR_RGB2GRAY)
+    chroma = arr.max(axis=2).astype(np.int16) - arr.min(axis=2).astype(np.int16)
+    paper_like = (gray >= 130) & (chroma <= 40)
+
+    bh_px = max(8, int(0.05 * h))
+    bw_px = max(8, int(0.05 * w))
+    top_paper = float(paper_like[:bh_px, :].mean())
+    bot_paper = float(paper_like[h - bh_px :, :].mean())
+    left_paper = float(paper_like[:, :bw_px].mean())
+    right_paper = float(paper_like[:, w - bw_px :].mean())
+    overall_paper = float(paper_like.mean())
+
+    # Bỏ qua ảnh scan hoặc ảnh chụp đã tràn khung giấy sẵn.
+    if overall_paper >= 0.82 or min(top_paper, bot_paper, left_paper, right_paper) >= 0.72:
+        return image, (0, 0), False
+
+    # Dùng nét chữ in tương phản ngang để tách vùng tờ đơn khỏi nền hoa văn sáng/tối.
+    bh = cv2.morphologyEx(
+        gray,
+        cv2.MORPH_BLACKHAT,
+        cv2.getStructuringElement(cv2.MORPH_RECT, (15, 5)),
+    )
+    sobelx = np.abs(cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3))
+    text_px = ((bh >= 36) & (sobelx >= 45)).astype(np.uint8) * 255
+    word_mask = cv2.morphologyEx(
+        text_px,
+        cv2.MORPH_CLOSE,
+        cv2.getStructuringElement(cv2.MORPH_RECT, (17, 3)),
+    )
+    word_mask = cv2.morphologyEx(
+        word_mask,
+        cv2.MORPH_OPEN,
+        cv2.getStructuringElement(cv2.MORPH_RECT, (9, 3)),
+    )
+
+    row_counts = (word_mask > 0).sum(axis=1)
+    win = max(15, int(h * 0.025))
+    row_smooth = np.convolve(
+        row_counts.astype(np.float32),
+        np.ones(win, dtype=np.float32) / win,
+        mode="same",
+    )
+    ys = np.where(row_smooth >= max(24.0, w * 0.035))[0]
+    if len(ys) == 0:
+        return image, (0, 0), False
+
+    gap_tol = max(12, int(0.045 * h))
+    segs: list[tuple[int, int]] = []
+    start_y = end_y = int(ys[0])
+    for y in ys[1:]:
+        yi = int(y)
+        if yi - end_y <= gap_tol:
+            end_y = yi
+        else:
+            segs.append((start_y, end_y))
+            start_y = end_y = yi
+    segs.append((start_y, end_y))
+    y1, y2 = max(segs, key=lambda seg: row_counts[seg[0] : seg[1] + 1].sum())
+
+    col_counts = (word_mask[y1 : y2 + 1, :] > 0).sum(axis=0)
+    col_w = max(11, int(w * 0.02))
+    col_smooth = np.convolve(
+        col_counts.astype(np.float32),
+        np.ones(col_w, dtype=np.float32) / col_w,
+        mode="same",
+    )
+    xs = np.where(col_smooth >= max(4.0, (y2 - y1) * 0.01))[0]
+    if len(xs) == 0:
+        return image, (0, 0), False
+    x1, x2 = int(xs[0]), int(xs[-1])
+
+    pad_x = max(16, int(0.03 * w))
+    pad_y = max(20, int(0.035 * h))
+    cx1, cy1 = max(0, x1 - pad_x), max(0, y1 - pad_y)
+    cx2, cy2 = min(w, x2 + pad_x), min(h, y2 + pad_y)
+    area_ratio = ((cx2 - cx1) * (cy2 - cy1)) / float(w * h)
+    if area_ratio >= 0.80 or area_ratio < 0.12:
+        return image, (0, 0), False
+
+    return image.crop((cx1, cy1, cx2, cy2)), (cx1, cy1), True
+
+
+def _expand_paper_margin(doc_image):
+    """Đệm lề trung tính đồng màu giấy cho ảnh vừa auto-crop để khớp tỷ lệ YOLO đã train."""
+    import numpy as np
+    from PIL import ImageOps
+
+    arr = np.asarray(doc_image)
+    bright = arr[arr.mean(axis=2) >= 150]
+    fill = (
+        tuple(int(v) for v in np.median(bright, axis=0))
+        if len(bright)
+        else (225, 225, 225)
+    )
+    pad_lr = max(48, int(round(doc_image.width * 0.16)))
+    pad_t = max(20, int(round(doc_image.height * 0.055)))
+    pad_b = max(40, int(round(doc_image.height * 0.13)))
+    padded = ImageOps.expand(
+        doc_image,
+        border=(pad_lr, pad_t, pad_lr, pad_b),
+        fill=fill,
+    )
+    return padded, pad_lr, pad_t
+
+
+def _resolve_model_path(raw_path: str) -> str:
+    """Cho phép nạp đường dẫn tương đối kể cả khi chạy từ thư mục cha của ai_service."""
+    import os
+    from pathlib import Path
+
+    if os.path.exists(raw_path):
+        return raw_path
+    candidate = Path(__file__).resolve().parent.parent / raw_path
+    return str(candidate) if candidate.exists() else raw_path
 
 
 class YoloDetector:
@@ -141,15 +343,16 @@ class YoloDetector:
 
             from ultralytics import YOLO
 
-            if not os.path.exists(self._model_path):
+            resolved = _resolve_model_path(self._model_path)
+            if not os.path.exists(resolved):
                 logger.warning(
                     "Không tìm thấy model YOLO tại %s — bỏ qua stage detect",
                     self._model_path,
                 )
                 return False
 
-            self._model = YOLO(self._model_path)
-            logger.info("Đã nạp model YOLO: %s", self._model_path)
+            self._model = YOLO(resolved)
+            logger.info("Đã nạp model YOLO: %s", resolved)
             return True
         except ImportError:
             logger.warning(
@@ -162,13 +365,23 @@ class YoloDetector:
             return False
 
     def detect_rows(self, image) -> list[tuple[int, int, int, int]]:
-        """Trả về danh sách bbox (x1, y1, x2, y2) của các dòng thuốc."""
+        """Trả về danh sách bbox (x1, y1, x2, y2) của các dòng thuốc theo toạ độ ảnh gốc."""
         if not self.available():
             return []
 
+        doc_image, (off_x, off_y), did_crop = auto_crop_document(image)
+        if did_crop:
+            infer_image, pad_lr, pad_t = _expand_paper_margin(doc_image)
+            bound_x1, bound_y1 = off_x, off_y
+            bound_x2, bound_y2 = off_x + doc_image.width, off_y + doc_image.height
+        else:
+            infer_image, pad_lr, pad_t = image, 0, 0
+            bound_x1, bound_y1 = 0, 0
+            bound_x2, bound_y2 = image.size
+
         try:
             results = self._model.predict(
-                image,
+                infer_image,
                 conf=settings.yolo_confidence,
                 iou=settings.yolo_iou,
                 verbose=False,
@@ -177,23 +390,55 @@ class YoloDetector:
             logger.warning("YOLO predict lỗi: %s", exc)
             return []
 
-        boxes: list[tuple[int, int, int, int]] = []
+        raw_boxes: list[tuple[float, int, int, int, int]] = []
         for result in results:
             for box in getattr(result, "boxes", []) or []:
                 try:
-                    x1, y1, x2, y2 = (int(v) for v in box.xyxy[0].tolist())
+                    rx1, ry1, rx2, ry2 = (int(round(v)) for v in box.xyxy[0].tolist())
+                    conf = float(box.conf[0]) if getattr(box, "conf", None) is not None else 1.0
                 except Exception:  # pragma: no cover
                     continue
 
-                # Bỏ vùng quá thấp — nhiều khả năng là gạch kẻ/nét giấy.
-                if (y2 - y1) < settings.min_crop_height:
+                ox1 = rx1 - pad_lr + off_x
+                oy1 = ry1 - pad_t + off_y
+                ox2 = rx2 - pad_lr + off_x
+                oy2 = ry2 - pad_t + off_y
+
+                x1 = max(bound_x1, min(bound_x2, ox1))
+                y1 = max(bound_y1, min(bound_y2, oy1))
+                x2 = max(bound_x1, min(bound_x2, ox2))
+                y2 = max(bound_y1, min(bound_y2, oy2))
+
+                # Bỏ vùng quá thấp hoặc rỗng — nhiều khả năng là gạch kẻ/nét giấy.
+                if x2 <= x1 or (y2 - y1) < settings.min_crop_height:
                     continue
 
-                boxes.append((x1, y1, x2, y2))
+                raw_boxes.append((conf, x1, y1, x2, y2))
 
-        # Sắp xếp theo vị trí dọc: dòng trên trước, cùng hàng thì trái trước.
-        boxes.sort(key=lambda b: (b[1] // 20, b[0]))
-        return boxes
+        # Loại bỏ các box con nằm lọt bên trong box lớn hơn có confidence cao hơn
+        # (giảm nhiễu khi IoU chuẩn < 0.45 nhưng >65% diện tích box nhỏ bị bao phủ).
+        raw_boxes.sort(key=lambda item: item[0], reverse=True)
+        kept: list[tuple[int, int, int, int]] = []
+        for _conf, x1, y1, x2, y2 in raw_boxes:
+            area_curr = max(1, (x2 - x1) * (y2 - y1))
+            contained = False
+            for kx1, ky1, kx2, ky2 in kept:
+                ix1 = max(x1, kx1)
+                iy1 = max(y1, ky1)
+                ix2 = min(x2, kx2)
+                iy2 = min(y2, ky2)
+                if ix2 > ix1 and iy2 > iy1:
+                    inter = (ix2 - ix1) * (iy2 - iy1)
+                    area_kept = max(1, (kx2 - kx1) * (ky2 - ky1))
+                    if inter / min(area_curr, area_kept) >= 0.65:
+                        contained = True
+                        break
+            if not contained:
+                kept.append((x1, y1, x2, y2))
+
+        # Sắp xếp theo vị trí tâm dọc: dòng trên trước, cùng hàng thì trái trước.
+        kept.sort(key=lambda b: ((b[1] + b[3]) / 2.0, b[0]))
+        return kept
 
 
 # ---------------------------------------------------------------------------
@@ -219,14 +464,33 @@ class VietOcrEngine:
         self._load_attempted = True
 
         try:
-            from vietocr import Predictor
+            from pathlib import Path
 
-            self._predictor = Predictor(
-                config_path=f"{self._model_path}/config.yml",
-                weight_path=f"{self._model_path}/weights.pth",
-                cpu=True,
-            )
-            logger.info("Đã nạp VietOCR từ %s", self._model_path)
+            from vietocr.tool.config import Cfg
+            from vietocr.tool.predictor import Predictor
+
+            resolved_dir = Path(_resolve_model_path(self._model_path))
+            config_path = resolved_dir / "config.yml"
+            weight_path = resolved_dir / "weights.pth"
+            if not config_path.is_file() or not weight_path.is_file():
+                logger.warning(
+                    "Thiếu file model VietOCR tại %s — bỏ qua VietOCR",
+                    resolved_dir,
+                )
+                return False
+
+            cfg = Cfg.load_config_from_file(str(config_path))
+            cfg["weights"] = str(weight_path.resolve())
+            cfg["device"] = "cpu"
+            if isinstance(cfg.get("cnn"), dict):
+                cfg["cnn"]["pretrained"] = False
+            if isinstance(cfg.get("dataset"), dict):
+                cfg["dataset"]["image_max_width"] = max(
+                    1024, int(cfg["dataset"].get("image_max_width", 512))
+                )
+
+            self._predictor = Predictor(cfg)
+            logger.info("Đã nạp VietOCR từ %s", resolved_dir)
             return True
         except ImportError:
             logger.warning(
@@ -242,14 +506,25 @@ class VietOcrEngine:
         if not self.available():
             return []
         try:
-            results = self._predictor.predict(
-                image,
-                f"{self._model_path}/config.yml",
-            )
+            text = self._predictor.predict(image)
         except Exception as exc:  # pragma: no cover
             logger.warning("VietOCR predict lỗi: %s", exc)
             return []
-        return split_into_text_lines("\n".join(str(r) for r in results))
+        return split_into_text_lines(str(text or ""))
+
+    def read_batch(self, images: list) -> list[str]:
+        """Đọc hàng loạt ảnh crop nhỏ bằng batch nếu khả dụng để tăng tốc CPU."""
+        if not images or not self.available():
+            return [""] * len(images)
+        try:
+            results = self._predictor.predict_batch(images)
+            return [str(r or "").strip() for r in results]
+        except Exception:
+            out: list[str] = []
+            for img in images:
+                lines = self.read(img)
+                out.append(" ".join(lines).strip())
+            return out
 
 
 class RapidOcrEngine:

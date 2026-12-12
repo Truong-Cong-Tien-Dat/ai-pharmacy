@@ -18,9 +18,10 @@ from .engines import (
     VietOcrEngine,
     YoloDetector,
     load_image,
+    segment_row_lines,
     segment_text_lines,
 )
-from .parsing import DetectedMedicine, parse_lines
+from .parsing import DetectedMedicine, parse_lines, parse_medicine_row
 
 logger = logging.getLogger(__name__)
 
@@ -68,26 +69,67 @@ class ScanPipeline:
         raw_text = ""
 
         if boxes:
-            for box in boxes:
-                x1, y1, x2, y2 = box
-                crop = image.crop((x1, y1, x2, y2))
-                for engine in self._ocr_engines:
-                    if not engine.available():
-                        continue
-                    segments = segment_text_lines(crop) if engine.name == 'vietocr' else [crop]
-                    crop_lines = [line for segment in segments for line in engine.read(segment)]
+            # Nếu VietOCR khả dụng, gom toàn bộ span của mọi vùng crop trong ảnh để
+            # chạy một lượt predict_batch trên CPU (giảm chi phí gọi nhiều lần).
+            vietocr_engine = next(
+                (e for e in self._ocr_engines if e.name == "vietocr" and e.available()),
+                None,
+            )
+            if vietocr_engine is not None:
+                box_groups: list[tuple[tuple[int, int, int, int], list[list]]] = []
+                all_spans = []
+                for box in boxes:
+                    x1, y1, x2, y2 = box
+                    crop = image.crop((x1, y1, x2, y2))
+                    line_groups = segment_row_lines(crop)
+                    box_groups.append((box, line_groups))
+                    for grp in line_groups:
+                        all_spans.extend(grp)
+
+                decoded = (
+                    vietocr_engine.read_batch(all_spans)
+                    if hasattr(vietocr_engine, "read_batch")
+                    else [" ".join(vietocr_engine.read(sp)).strip() for sp in all_spans]
+                )
+                pos = 0
+                for (x1, y1, x2, y2), line_groups in box_groups:
+                    crop_lines = []
+                    for grp in line_groups:
+                        cnt = len(grp)
+                        vals = [
+                            v.strip()
+                            for v in decoded[pos : pos + cnt]
+                            if v and v.strip()
+                        ]
+                        pos += cnt
+                        if vals:
+                            crop_lines.append(" | ".join(vals))
                     if crop_lines:
                         lines.extend(crop_lines)
-                        for item in parse_lines(crop_lines):
-                            item.row_id = f'row_{len(detected_rows)+1:03d}'
-                            item.bbox = [x1, y1, x2, y2]
-                            detected_rows.append(item)
-                        engine_used = engine.name
-                        break
-                else:
-                    # Không engine nào đọc được crop này -> giữ nguyên số hiệu
-                    # dòng để parser không ghép nhầm với dòng khác.
-                    logger.debug("Bỏ qua crop không OCR được: %s", box)
+                        parsed_item = parse_medicine_row(crop_lines)
+                        if parsed_item is not None:
+                            parsed_item.row_id = f"row_{len(detected_rows)+1:03d}"
+                            parsed_item.bbox = [x1, y1, x2, y2]
+                            detected_rows.append(parsed_item)
+                        engine_used = vietocr_engine.name
+            else:
+                for box in boxes:
+                    x1, y1, x2, y2 = box
+                    crop = image.crop((x1, y1, x2, y2))
+                    for engine in self._ocr_engines:
+                        if not engine.available():
+                            continue
+                        crop_lines = engine.read(crop)
+                        if crop_lines:
+                            lines.extend(crop_lines)
+                            for item in parse_lines(crop_lines):
+                                item.row_id = f"row_{len(detected_rows)+1:03d}"
+                                item.bbox = [x1, y1, x2, y2]
+                                detected_rows.append(item)
+                            engine_used = engine.name
+                            break
+                    else:
+                        logger.debug("Bỏ qua crop không OCR được: %s", box)
 
         if not lines:
             # OCR cả ảnh: hoặc không có bbox, hoặc OCR từng crop thất bại.

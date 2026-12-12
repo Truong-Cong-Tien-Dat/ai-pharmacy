@@ -32,7 +32,7 @@ class Settings:
     enable_yolo: bool = _env_bool("ENABLE_YOLO", True)
 
     # Ngưỡng confidence để giữ vùng detect của YOLO.
-    yolo_confidence: float = float(os.getenv("YOLO_CONFIDENCE", "0.25"))
+    yolo_confidence: float = float(os.getenv("YOLO_CONFIDENCE", "0.15"))
     yolo_iou: float = float(os.getenv("YOLO_IOU", "0.45"))
 
     # Giới hạn ảnh đầu vào.

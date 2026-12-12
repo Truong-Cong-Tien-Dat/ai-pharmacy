@@ -118,23 +118,8 @@ class PurchasePolicy {
         code: 'MEDICINE_INACTIVE',
       );
     }
-    if (row['sale_classification'] != 'OTC') {
-      throw AppException.conflict(
-        row['sale_classification'] == 'RX'
-            ? 'Thuốc kê đơn không được thanh toán trực tuyến'
-            : 'Sản phẩm chưa được phân loại',
-        code: row['sale_classification'] == 'RX'
-            ? 'RX_ONLINE_PURCHASE_PROHIBITED'
-            : 'MEDICINE_CLASSIFICATION_UNKNOWN',
-      );
-    }
-    if ((row['online_sale_allowed'] as num?)?.toInt() != 1) {
-      throw AppException.conflict(
-        (row['restriction_reason'] as String?) ??
-            'Sản phẩm chưa đủ điều kiện bán trực tuyến',
-        code: 'ONLINE_SALE_PROHIBITED',
-      );
-    }
+    // Chế độ demo: cho phép mua trực tuyến mọi thuốc đang hoạt động (OTC, Rx, UNKNOWN)
+    // không cần qua bước kiểm định/duyệt trước; vẫn giữ kiểm tra tồn kho và giới hạn mua.
     if (quantity <= 0) {
       throw AppException.badRequest(
         'Số lượng phải lớn hơn 0',

@@ -67,7 +67,7 @@ STOP_WORDS = {
 DOSE_UNITS = (
     "mg", "mcg", "ug", "ml", "g", "iu", "ui", "viên", "vien", "vỉ", "vi",
     "ống", "ong", "chai", "hộp", "hop", "tuýp", "tuyp", "gói", "goi",
-    "miếng", "mieng", "chai", "lọ", "lo",
+    "miếng", "mieng", "bình", "binh", "lọ", "lo",
 )
 
 # Các mẫu "số lượng" theo thứ tự độ ưu tiên (từ rõ nhất tới mơ hồ nhất).
@@ -112,13 +112,25 @@ QUANTITY_TRAILING_NUMBER = r"(?:^|\s)(\d{1,4})\s*$"
 # tên thuốc. Dòng dạng này phải được gộp vào dòng thuốc ngay trước.
 QUANTITY_ONLY_LINE = r"^(?:x\s*)?(\d{1,4})\s*(?:" + "|".join(DOSE_UNITS) + r")?$"
 
-# Ký hiệu toán học hay gặp: 2x, x2, ×2, *2
-QUANTITY_MULTIPLIER = r"(?:^|\s)(?:x\s*(\d{1,4})|(\d{1,4})\s*x)\s*(?:$|\s)"
+# Đơn vị cấp phát (dùng cho mẫu "x 10 ống", không bao gồm mg/ml/g).
+_DISPENSE_UNITS_LIST = (
+    "viên", "vien", "vỉ", "vi", "ống", "ong", "chai", "hộp", "hop",
+    "tuýp", "tuyp", "gói", "goi", "miếng", "mieng", "bình", "binh", "lọ", "lo",
+)
 
-# Thứ tự thử: nhãn rõ nhất trước, rồi số+đơn vị, rồi hệ số, cuối cùng
-# là số đứng cuối dòng.
+# Mẫu bệnh viện: "x 10 ống", "x 20 viên", "× 10 gói"
+QUANTITY_X_NUMBER_UNIT = (
+    r"(?:^|\s)[x×]\s*(\d{1,4})\s*(?:" + "|".join(_DISPENSE_UNITS_LIST) + r")\b"
+)
+
+# Ký hiệu toán học hay gặp: 2x, x2, ×2
+QUANTITY_MULTIPLIER = r"(?:^|\s)(?:[x×]\s*(\d{1,4})|(\d{1,4})\s*[x×])(?=\s|$)"
+
+# Thứ tự thử: nhãn rõ nhất trước, rồi "x SL + đơn vị", hệ số, số+đơn vị,
+# cuối cùng là số đứng cuối dòng.
 QUANTITY_PATTERNS = (
     QUANTITY_LABEL_NUMBER,
+    QUANTITY_X_NUMBER_UNIT,
     QUANTITY_MULTIPLIER,
     QUANTITY_NUMBER_UNIT,
     QUANTITY_TRAILING_NUMBER,
@@ -230,7 +242,9 @@ def is_non_medicine_line(line: str) -> bool:
     )
 
 
-def extract_quantity(line: str) -> tuple[int | None, str]:
+def extract_quantity(
+    line: str, *, allow_trailing_number: bool = True
+) -> tuple[int | None, str]:
     """Tách số lượng khỏi một dòng.
 
     Việc so khớp thực hiện trên bản chuẩn hoá (đã bỏ dấu, hạ chữ thường)
@@ -245,14 +259,24 @@ def extract_quantity(line: str) -> tuple[int | None, str]:
     searchable = _fold_aligned(original)
 
     quantity: int | None = None
+    patterns = (
+        QUANTITY_PATTERNS
+        if allow_trailing_number
+        else (
+            QUANTITY_LABEL_NUMBER,
+            QUANTITY_X_NUMBER_UNIT,
+            QUANTITY_MULTIPLIER,
+            QUANTITY_NUMBER_UNIT,
+        )
+    )
 
-    for pattern in QUANTITY_PATTERNS:
+    for pattern in patterns:
         match = re.search(pattern, searchable, flags=re.IGNORECASE)
         if not match:
             continue
-        # A dose such as "1 viên/lần" is not the dispensed quantity.
+        # A dose such as "1 viên/lần" or "x 1 viên/ngày" is not the dispensed quantity.
         tail = searchable[match.end():]
-        if pattern == QUANTITY_NUMBER_UNIT and re.match(
+        if pattern in (QUANTITY_NUMBER_UNIT, QUANTITY_X_NUMBER_UNIT) and re.match(
             r"\s*(?:/\s*(?:lan|ngay)|(?:x|moi)\s*\d*\s*(?:lan|ngay))",
             tail,
         ):
@@ -300,8 +324,10 @@ def clean_medicine_name(raw_name: str) -> str:
             break
         original = original[: match.start()] + " " + original[match.end() :]
 
-    # Bỏ số ở đầu (đánh số dòng "1." "2)") và các ký hiệu bullet.
-    bullet_pattern = re.compile(r"^[\-–—•*o\s]*\d{0,2}\s*[\.\)\-–—•]\s*")
+    # Bỏ số ở đầu (đánh số dòng "1/", "5//", "1.", "2)", "5,") và các ký hiệu bullet.
+    bullet_pattern = re.compile(
+        r"^[\-–—•*o\s]*(?:\d{1,2}\s*[/\.\)\-–—•,:]+|[/\.\)\-–—•]+)\s*"
+    )
     match = bullet_pattern.search(_fold_aligned(original))
     if match:
         original = original[match.end() :]
@@ -311,8 +337,11 @@ def clean_medicine_name(raw_name: str) -> str:
     if match:
         original = original[match.end() :]
 
-    # Bỏ dấu chấm phẩy, ngoặc vuông ở cuối.
-    return normalize_whitespace(original.strip(" \t,;:.|)]}"))
+    # Bỏ dấu chấm phẩy, ngoặc vuông, hoặc ngoặc mở bị rớt dấu đóng ở cuối.
+    cleaned = normalize_whitespace(original.strip(" \t,;:.|)]}"))
+    while cleaned.endswith("(") and cleaned.count("(") > cleaned.count(")"):
+        cleaned = normalize_whitespace(cleaned[:-1].strip(" \t,;:.|)]}"))
+    return cleaned
 
 
 def is_meaningful_name(name: str, min_length: int = 3) -> bool:
@@ -414,15 +443,227 @@ def parse_lines(lines: list[str]) -> list[DetectedMedicine]:
     return detected
 
 
-_STRENGTH = re.compile(r"\b\d+(?:[.,]\d+)?\s*(?:mg|mcg|ug|g|ml|iu|ui)\b", re.I)
-_DISPENSE_UNIT = re.compile(r"\b\d+\s*(viên|vien|vỉ|vi|hộp|hop|ống|ong|chai|lọ|lo|gói|goi|tuýp|tuyp)\b", re.I)
+_STRENGTH = re.compile(
+    r"(?:^|(?<=\D))(\d+(?:[.,]\d+)?\s*(?:mg|mcg|ug|g|ml|iu|ui))\b", re.I
+)
+_DISPENSE_UNIT = re.compile(
+    r"(?:^|\b|[x×]\s*)\d+\s*(viên|vien|vỉ|vi|hộp|hop|ống|ong|chai|lọ|lo|gói|goi|tuýp|tuyp|bình|binh)\b",
+    re.I,
+)
+
+_CANONICAL_UNIT_MAP = {
+    "vien": "Viên",
+    "vi": "Vỉ",
+    "hop": "Hộp",
+    "chai": "Chai",
+    "lo": "Lọ",
+    "binh": "Bình",
+    "tuyp": "Tuýp",
+    "goi": "Gói",
+    "ong": "Ống",
+}
+
+_USAGE_PREFIX_RE = re.compile(
+    r"^(?:cach\s*dung|hdsd|hd\s*su\s*dung|lieu\s*dung|huong\s*dan(?:\s*su\s*dung)?)\s*[:\-]?",
+    re.I,
+)
+_USAGE_LINE_RE = re.compile(
+    r"^(?:ngay\s+(?:uong|dung|nho|xit|suc|pha|ngam|\d+\s*lan)|"
+    r"sang\s+\d+|trua\s+\d+|chieu\s+\d+|toi\s+\d+|"
+    r"uong\s+(?:\d+|tung\b)|pha\s+\d+|hoa\s+(?:tan\s+)?\d+|"
+    r"nho\s+(?:moi\s+|mat\b)|xit\s+(?:moi\s+|\d+)|suc\s+mieng|"
+    r"ngam\s+\d+|cach\s+\d|"
+    r"\d+\s*(?:v|vien|goi|ong|ml|giot|nhat)\s*/\s*(?:lan|ngay))",
+    re.I,
+)
+
+
+def _canonical_unit(raw_unit: str | None) -> str | None:
+    if not raw_unit:
+        return None
+    key = _fold(raw_unit)
+    return _CANONICAL_UNIT_MAP.get(key, raw_unit.strip())
+
+
+_ITEM_NUMBER_PREFIX_RE = re.compile(r"^\s*\d{1,2}\s*[/\.\)]+\s*\S")
+
+
+def _is_usage_segment(text: str) -> bool:
+    folded = _fold(text)
+    if not folded:
+        return False
+    if _USAGE_PREFIX_RE.match(folded) or _USAGE_LINE_RE.match(folded):
+        return True
+    return bool(
+        re.search(
+            r"(?:\b(?:moi\s+lan|sau\s+an|truoc\s+an|truoc\s+ngu|trong\s+\d+\s+ngay|"
+            r"lan\s*/\s*ngay|vien\s*/\s*lan|v\s*/\s*(?:lan|ngay)|x\s*\d+\s*lan)\b|"
+            r"\bsang\s*[\-–/,]\s*(?:trua|chieu|toi)\b|\b(?:trua|chieu)\s*[\-–/,]\s*toi\b|"
+            r"\bchia\s*\d+(?:\s*lan)?\b|\buong\s+\d+\s*(?:v|vien|ong|goi)\b)",
+            folded,
+        )
+    )
 
 
 def _extract_strength(text: str) -> str | None:
     match = _STRENGTH.search(text)
-    return match.group(0).replace(" ", "") if match else None
+    return match.group(1).replace(" ", "") if match else None
 
 
 def _extract_dispense_unit(text: str) -> str | None:
     match = _DISPENSE_UNIT.search(text)
     return match.group(1) if match else None
+
+
+def parse_medicine_row(crop_lines: list[str]) -> DetectedMedicine | None:
+    """Phân tích một vùng `medicine_row` (từ YOLO) thành tối đa 1 DetectedMedicine.
+
+    Khác với `parse_lines` (nhận text toàn trang nên phải gộp/lọc nhiều thuốc),
+    hàm này nhận các dòng OCR của ĐÚNG một mục thuốc, tách riêng các ô/cụm
+    cách dùng, số lượng cấp phát, đơn vị tính và tên thuốc mà không suy đoán
+    khi thiếu số lượng.
+    """
+    cleaned_lines = [normalize_whitespace(ln) for ln in crop_lines if normalize_whitespace(ln)]
+    if not cleaned_lines:
+        return None
+
+    # Nếu dòng đầu chỉ là mảnh hướng dẫn dùng hoặc mảnh chữ bị cắt từ dòng trên
+    # (không có STT mục thuốc và không có hàm lượng) trong khi dòng kế tiếp bắt đầu
+    # rõ ràng bằng STT mục thuốc ("1/", "2/", "1.", "2)") -> bỏ qua dòng nhiễu đầu tiên.
+    while (
+        len(cleaned_lines) >= 2
+        and not _ITEM_NUMBER_PREFIX_RE.match(cleaned_lines[0])
+        and _extract_strength(cleaned_lines[0]) is None
+        and _ITEM_NUMBER_PREFIX_RE.match(cleaned_lines[1])
+    ):
+        cleaned_lines = cleaned_lines[1:]
+
+    raw_text = "\n".join(cleaned_lines)
+
+    # Tách từng dòng thành các ô/cụm theo dấu phân tách cột '|' hoặc '—'.
+    cells: list[tuple[int, str]] = []
+    for line_idx, line in enumerate(cleaned_lines):
+        for seg in re.split(r"\s*(?:\||—)\s*", line):
+            seg_clean = normalize_whitespace(seg)
+            if seg_clean:
+                cells.append((line_idx, seg_clean))
+
+    # Tách tập ô không phải hướng dẫn dùng và lọc bỏ tiêu đề bảng rìa crop.
+    non_usage_cells: list[tuple[int, str]] = []
+    for line_idx, cell in cells:
+        if _is_usage_segment(cell):
+            continue
+        folded_cell = _fold(cell)
+        if folded_cell in {"stt", "tt", "dvt", "don vi", "sl", "so luong", "ten thuoc", "cach dung"}:
+            continue
+        if looks_like_header(cell) and not _extract_strength(cell):
+            # Nếu một dòng bị lẫn tiêu đề bảng ("STT Tên thuốc..."), bỏ đoạn tiêu đề.
+            continue
+        non_usage_cells.append((line_idx, cell))
+
+    if not non_usage_cells:
+        return None
+
+    # Phân loại ô: STT đầu hàng, đơn vị đứng riêng, số đứng riêng, cụm có SL+đơn vị, tên thuốc.
+    quantity: int | None = None
+    unit: str | None = None
+    standalone_unit_cells: list[tuple[int, str]] = []
+    standalone_int_cells: list[tuple[int, int, int]] = []  # (cell_pos, line_idx, val)
+    candidate_name_parts: list[str] = []
+    seen_name = False
+
+    for pos, (line_idx, cell) in enumerate(non_usage_cells):
+        folded = _fold(cell)
+
+        # Ô chỉ là đơn vị tính ("Viên", "Vỉ", "Hộp"...).
+        if folded in _CANONICAL_UNIT_MAP:
+            standalone_unit_cells.append((line_idx, _CANONICAL_UNIT_MAP[folded]))
+            continue
+
+        # Ô chỉ là số nguyên ("1", "45").
+        if re.fullmatch(r"\d{1,3}", folded):
+            val = int(folded)
+            # Số đứng đầu trước tên thuốc nhiều khả năng là STT (1..20), không phải SL.
+            if not seen_name and line_idx == 0 and pos == 0:
+                continue
+            if 1 <= val <= 999:
+                standalone_int_cells.append((pos, line_idx, val))
+            continue
+
+        # Trong crop YOLO (đã tách cột riêng), KHÔNG dùng trailing number trên ô tên thuốc
+        # để tránh nhận nhầm mã/số hiệu sản phẩm (như "Oresol 245") thành số lượng.
+        qty_found, rem = extract_quantity(cell, allow_trailing_number=False)
+        if qty_found is not None:
+            if quantity is None:
+                quantity = qty_found
+                unit = _canonical_unit(_extract_dispense_unit(cell))
+            rem_clean = clean_medicine_name(rem)
+            # Cắt bỏ tiền tố hướng dẫn nếu bị dính cùng ô (VD: "HDSD: ...").
+            rem_clean = normalize_whitespace(_USAGE_PREFIX_RE.split(rem_clean, maxsplit=1)[0])
+            if rem_clean and is_meaningful_name(rem_clean):
+                candidate_name_parts.append(rem_clean)
+                seen_name = True
+            continue
+
+        # Nếu chưa có tên thuốc hoặc là phần tiếp theo của tên (không phải nhiễu ngắn).
+        cleaned_cell = clean_medicine_name(cell)
+        # Bỏ phần cách dùng nếu bị dính sau dấu ':' hoặc từ khóa hướng dẫn trên cùng 1 ô.
+        if cleaned_cell and is_meaningful_name(cleaned_cell):
+            candidate_name_parts.append(cleaned_cell)
+            seen_name = True
+
+    if not candidate_name_parts:
+        # Nếu mọi ô chữ đều là hướng dẫn sử dụng/tiêu đề và không còn từ có nghĩa -> bỏ qua.
+        if not any(re.search(r"[a-zA-ZÀ-ỹ]{2,}", c) for _, c in non_usage_cells):
+            return None
+        # Fallback về `parse_lines` nếu cấu trúc ô bất thường.
+        fallback = parse_lines(cleaned_lines)
+        if fallback:
+            item = fallback[0]
+            item.raw_text = raw_text
+            return item
+        return None
+
+    # Chọn tên thuốc chính (ưu tiên cụm đầu tiên có nghĩa; gộp tiếp nếu tên thuốc xuống dòng ngắn).
+    name = candidate_name_parts[0]
+    if len(candidate_name_parts) > 1 and not _extract_strength(name):
+        extra = candidate_name_parts[1]
+        if len(extra) <= 24 and not _is_usage_segment(extra):
+            name = f"{name} {extra}"
+
+    # Cắt bỏ phần đơn vị/số lượng hoặc cách dùng nếu còn dính ở đuôi tên thuốc.
+    if quantity is None and standalone_int_cells:
+        # Ưu tiên số lượng đi kèm cột ĐVT cùng hàng hoặc ở cuối hàng.
+        chosen_val: int | None = None
+        if standalone_unit_cells:
+            unit_lines = {ln for ln, _ in standalone_unit_cells}
+            for _pos, ln, val in standalone_int_cells:
+                if ln in unit_lines:
+                    chosen_val = val
+                    break
+        if chosen_val is None:
+            chosen_val = standalone_int_cells[-1][2]
+        quantity = chosen_val
+
+    if quantity is not None and unit is None and standalone_unit_cells:
+        unit = standalone_unit_cells[0][1]
+
+    # Nếu không có số lượng cấp phát -> bắt buộc để unit = None (fail-closed V5).
+    if quantity is None:
+        unit = None
+
+    strength = _extract_strength(name)
+    if strength is None:
+        for _, cell in non_usage_cells:
+            strength = _extract_strength(cell)
+            if strength is not None:
+                break
+
+    return DetectedMedicine(
+        name=name,
+        quantity=quantity,
+        raw_text=raw_text,
+        strength=strength,
+        unit=unit,
+        warnings=["QUANTITY_UNCERTAIN"] if quantity is None else [],
+    )

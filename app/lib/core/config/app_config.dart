@@ -30,4 +30,16 @@ class AppConfig {
 
   /// Timeout riêng cho upload + chờ AI xử lý (AI chậm hơn API thường).
   static const Duration uploadTimeout = Duration(seconds: 90);
+
+  /// Chuyển đường dẫn ảnh tương đối (`/files/...`) sang URL đầy đủ của Backend.
+  static String? resolveImageUrl(String? rawUrl) {
+    if (rawUrl == null) return null;
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) return null;
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return trimmed;
+    }
+    if (trimmed.startsWith('/')) return '$apiBaseUrl$trimmed';
+    return '$apiBaseUrl/$trimmed';
+  }
 }

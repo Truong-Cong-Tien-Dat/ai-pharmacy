@@ -4,6 +4,16 @@
 /// không đáng tin hoàn toàn, thiếu field không được làm sập app.
 library;
 
+import '../../core/config/app_config.dart';
+
+/// Chế độ demo: cho phép mua trực tuyến mọi thuốc còn hàng,
+/// không cần chờ kiểm định phân loại hay phê duyệt trước.
+bool _canPurchaseClassificationOnline(
+  String saleClassification,
+  bool onlineSaleAllowed,
+  int stock,
+) => stock > 0;
+
 class UserProfile {
   const UserProfile({
     required this.id,
@@ -159,7 +169,7 @@ class Medicine {
 
   bool get inStock => stock > 0;
   bool get canPurchaseOnline =>
-      saleClassification == 'OTC' && onlineSaleAllowed && inStock;
+      _canPurchaseClassificationOnline(saleClassification, onlineSaleAllowed, stock);
 
   /// Kho không đủ số lượng yêu cầu (mục 49).
   bool exceedsStock(int quantity) => quantity > stock;
@@ -180,7 +190,7 @@ class Medicine {
     dosage: json['dosage']?.toString(),
     unit: json['unit']?.toString() ?? 'Hộp',
     description: json['description']?.toString(),
-    imageUrl: json['image_url']?.toString(),
+    imageUrl: AppConfig.resolveImageUrl(json['image_url']?.toString()),
     categoryId: json['category_id'] == null
         ? null
         : _asInt(json['category_id']),
@@ -235,7 +245,7 @@ class CartItem {
     price: _asDouble(json['price']),
     stock: _asInt(json['stock']),
     unit: json['unit']?.toString() ?? 'Hộp',
-    imageUrl: json['image_url']?.toString(),
+    imageUrl: AppConfig.resolveImageUrl(json['image_url']?.toString()),
   );
 }
 
@@ -399,7 +409,7 @@ class MedicineSuggestion {
   final bool onlineSaleAllowed;
 
   bool get canPurchaseOnline =>
-      saleClassification == 'OTC' && onlineSaleAllowed && stock > 0;
+      _canPurchaseClassificationOnline(saleClassification, onlineSaleAllowed, stock);
 
   factory MedicineSuggestion.fromJson(Map<String, dynamic> json) =>
       MedicineSuggestion(
@@ -471,8 +481,11 @@ class PrescriptionItem {
   final String saleClassification;
   final bool onlineSaleAllowed;
 
-  bool get canPurchaseOnline =>
-      saleClassification == 'OTC' && onlineSaleAllowed && (stock ?? 0) > 0;
+  bool get canPurchaseOnline => _canPurchaseClassificationOnline(
+    saleClassification,
+    onlineSaleAllowed,
+    stock ?? 0,
+  );
 
   /// Đã khớp được thuốc trong kho hay chưa.
   bool get isMatched =>
@@ -550,7 +563,7 @@ class PrescriptionItem {
       price: json['price'] == null ? null : _asDouble(json['price']),
       stock: json['stock'] == null ? null : _asInt(json['stock']),
       unit: json['unit']?.toString(),
-      imageUrl: json['image_url']?.toString(),
+      imageUrl: AppConfig.resolveImageUrl(json['image_url']?.toString()),
       matchScore: json['match_score'] == null
           ? null
           : _asDouble(json['match_score']),
@@ -649,7 +662,7 @@ class Prescription {
       prescriptionNo: json['prescription_no']?.toString() ?? '',
       status: json['status']?.toString() ?? 'UPLOADED',
       estimatedTotal: _asDouble(json['estimated_total']),
-      imageUrl: json['image_url']?.toString(),
+      imageUrl: AppConfig.resolveImageUrl(json['image_url']?.toString()),
       errorMessage: json['error_message']?.toString(),
       createdAt: json['created_at']?.toString() ?? '',
       matchedCount: _asInt(json['matched_count']),

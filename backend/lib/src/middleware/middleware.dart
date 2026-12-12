@@ -22,11 +22,11 @@ Handler middleware(Handler handler) {
   final appContext = AppContext.create(AppConfig.instance);
 
   return handler
-      .use(_cors)
-      // `errorHandler` đặt đầu chuỗi để nó là lớp ngoài cùng: mọi lỗi
-      // phát sinh ở route lẫn ở các middleware bên trong đều được bắt và
-      // trả về JSON thay vì stack trace.
+      // `errorHandler` phải nằm trong `_cors` để mọi exception từ route (401,
+      // 403, 404, 409, 500...) được chuyển thành JSON Response trước rồi mới
+      // đi qua `_cors` gắn header CORS cho trình duyệt (Flutter Web).
       .use(errorHandler)
+      .use(_cors)
       .use(requestLogger(logger: _logRequest))
       .use(provider<AppContext>((_) => appContext));
 }

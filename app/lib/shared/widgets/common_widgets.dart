@@ -461,7 +461,7 @@ class ProductTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final status = switch (medicine.saleClassification) {
       'OTC' => 'Không kê đơn',
-      'RX' => 'Kê đơn · Không bán trực tuyến',
+      'RX' => 'Kê đơn (Rx)',
       _ => 'Chưa phân loại',
     };
     return Card(
@@ -478,7 +478,7 @@ class ProductTile extends StatelessWidget {
                   borderRadius: BorderRadius.circular(AppTheme.radiusSm),
                   child: Container(
                     width: double.infinity,
-                    color: AppTheme.background,
+                    color: AppTheme.surface,
                     child: medicine.imageUrl?.isNotEmpty == true
                         ? Image.network(
                             medicine.imageUrl!,

@@ -424,11 +424,17 @@ class _PrescriptionItemCard extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.only(bottom: 10),
                     child: StatusBadge(
-                      label: item.canPurchaseOnline
-                          ? 'OTC · Đủ điều kiện bán trực tuyến'
-                          : item.saleClassification == 'RX'
-                              ? 'Rx · Không bán trực tuyến'
-                              : 'Chưa đủ điều kiện bán trực tuyến',
+                      label: item.saleClassification == 'RX'
+                          ? (item.canPurchaseOnline
+                              ? 'Rx · Mở bán trực tuyến (Demo)'
+                              : 'Rx · Tạm hết hàng')
+                          : item.saleClassification == 'OTC'
+                              ? (item.canPurchaseOnline
+                                  ? 'OTC · Đủ điều kiện bán trực tuyến'
+                                  : 'OTC · Tạm hết hàng')
+                              : (item.canPurchaseOnline
+                                  ? 'Mở bán trực tuyến (Demo)'
+                                  : 'Tạm hết hàng'),
                       color: item.canPurchaseOnline
                           ? AppTheme.primary
                           : AppTheme.warning,
@@ -795,7 +801,7 @@ class _SuggestionList extends StatelessWidget {
                           ),
                           Text(
                             '${formatPrice(suggestion.price)} • còn ${suggestion.stock} • '
-                            '${suggestion.canPurchaseOnline ? 'OTC bán trực tuyến' : suggestion.saleClassification == 'RX' ? 'Rx không bán trực tuyến' : 'Chưa bán trực tuyến'}',
+                            '${suggestion.saleClassification == 'RX' ? (suggestion.canPurchaseOnline ? 'Rx mở bán trực tuyến' : 'Rx không bán trực tuyến') : suggestion.canPurchaseOnline ? 'OTC bán trực tuyến' : 'Chưa bán trực tuyến'}',
                             style: const TextStyle(
                               fontSize: 11,
                               color: AppTheme.textSecondary,

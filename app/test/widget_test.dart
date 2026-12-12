@@ -63,12 +63,12 @@ void main() {
       expect(eligibility.remainingQuantity, 0);
     });
 
-    test('missing online-sale flag fails closed', () {
+    test('any in-stock medicine is purchasable in demo mode without pre-approval', () {
       final medicine = Medicine.fromJson({
         'id': 1, 'name': 'Sản phẩm thử', 'price': 1000, 'stock': 5,
         'sale_classification': 'OTC',
       });
-      expect(medicine.canPurchaseOnline, isFalse);
+      expect(medicine.canPurchaseOnline, isTrue);
     });
 
     test('technical restriction code is not shown as customer copy', () {
@@ -82,14 +82,15 @@ void main() {
       expect(medicine.customerRestrictionReason, isNull);
     });
 
-    test('only explicitly permitted in-stock OTC can show purchase action', () {
+    test('all in-stock classifications (OTC, RX, UNKNOWN) show purchase action while out-of-stock stays blocked', () {
       Medicine parse(String classification, int stock) => Medicine.fromJson({
         'id': 1, 'name': 'Sản phẩm thử', 'price': 1000, 'stock': stock,
-        'sale_classification': classification, 'online_sale_allowed': true,
+        'sale_classification': classification, 'online_sale_allowed': classification == 'OTC',
       });
       expect(parse('OTC', 5).canPurchaseOnline, isTrue);
-      expect(parse('RX', 5).canPurchaseOnline, isFalse);
-      expect(parse('UNKNOWN', 5).canPurchaseOnline, isFalse);
+      expect(parse('RX', 5).canPurchaseOnline, isTrue);
+      expect(parse('UNKNOWN', 5).canPurchaseOnline, isTrue);
+      expect(parse('RX', 0).canPurchaseOnline, isFalse);
       expect(parse('OTC', 0).canPurchaseOnline, isFalse);
     });
   });
@@ -250,9 +251,18 @@ void main() {
         'medicine_id': 4,
         'stock': 10,
         'sale_classification': 'RX',
-        'online_sale_allowed': true,
+        'online_sale_allowed': false,
       });
-      expect(rxItem.canPurchaseOnline, isFalse);
+      expect(rxItem.canPurchaseOnline, isTrue);
+
+      final outOfStockRx = build({
+        'status': 'MATCHED',
+        'medicine_id': 4,
+        'stock': 0,
+        'sale_classification': 'RX',
+        'online_sale_allowed': false,
+      });
+      expect(outOfStockRx.canPurchaseOnline, isFalse);
 
       final otcItem = build({
         'status': 'MATCHED',

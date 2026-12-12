@@ -63,8 +63,8 @@ class _CartScreenState extends State<CartScreen> {
     final provider = context.watch<CartProvider>();
     final cart = provider.cart;
     final canCheckout = !cart.hasStockIssue &&
-        cart.items.every((item) =>
-            _eligibilityByItem['${item.id}:${item.quantity}'] == true);
+        !cart.items.any((item) =>
+            _eligibilityByItem['${item.id}:${item.quantity}'] == false);
 
     return CustomerShell(
       activeTab: CustomerTab.catalog,

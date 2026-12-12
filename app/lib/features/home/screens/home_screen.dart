@@ -6,6 +6,7 @@ import '../../../core/utils/formatters.dart';
 import '../../../shared/models/models.dart';
 import '../../../shared/widgets/common_widgets.dart';
 import '../../../shared/widgets/customer_shell.dart';
+import '../../auth/providers/auth_provider.dart';
 import '../../cart/providers/cart_provider.dart';
 import '../../medicine/providers/medicine_provider.dart';
 
@@ -300,10 +301,15 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _addToCart(Medicine medicine) async {
+    if (!context.read<AuthProvider>().isAuthenticated) {
+      showError(context, 'Vui lòng đăng nhập để thêm sản phẩm vào giỏ');
+      Navigator.pushNamed(context, '/login');
+      return;
+    }
     final error = await context.read<CartProvider>().addItem(medicine);
     if (!mounted) return;
     if (error == null) {
-      showSuccess(context, 'Đã thêm ${medicine.name} vào giỏ');
+      showSuccess(context, 'Đã thêm ${medicine.name} vào giỏ hàng');
     } else {
       showError(context, error);
     }

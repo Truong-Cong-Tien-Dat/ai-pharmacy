@@ -6,6 +6,7 @@ import '../../../core/utils/formatters.dart';
 import '../../../shared/models/models.dart';
 import '../../../shared/widgets/common_widgets.dart';
 import '../../../shared/widgets/customer_shell.dart';
+import '../../auth/providers/auth_provider.dart';
 import '../../cart/providers/cart_provider.dart';
 import '../providers/medicine_provider.dart';
 
@@ -31,10 +32,11 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
 
   Future<void> _load() async {
     final provider = context.read<MedicineProvider>();
+    final isAuth = context.read<AuthProvider>().isAuthenticated;
     final item = await provider.detail(
       widget.medicineId,
     );
-    final eligibility = item == null
+    final eligibility = (item == null || !isAuth)
         ? null
         : await provider.eligibility(item.id, quantity: _quantity);
     if (!mounted) return;
@@ -46,6 +48,11 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
   }
 
   Future<void> _setQuantity(int value) async {
+    final isAuth = context.read<AuthProvider>().isAuthenticated;
+    if (!isAuth) {
+      setState(() => _quantity = value);
+      return;
+    }
     setState(() {
       _quantity = value;
       _eligibility = null;
@@ -61,16 +68,25 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
     });
   }
 
-  Future<void> _add() async {
+  Future<void> _add({bool goToCart = false}) async {
     final item = _medicine;
     if (item == null) return;
+    if (!context.read<AuthProvider>().isAuthenticated) {
+      showError(context, 'Vui lòng đăng nhập để mua sản phẩm');
+      Navigator.pushNamed(context, '/login');
+      return;
+    }
     final error = await context.read<CartProvider>().addItem(
       item,
       quantity: _quantity,
     );
     if (!mounted) return;
     if (error == null) {
-      showSuccess(context, 'Đã thêm ${item.name} vào giỏ');
+      if (goToCart) {
+        Navigator.pushNamed(context, '/cart');
+      } else {
+        showSuccess(context, 'Đã thêm ${item.name} vào giỏ hàng');
+      }
     } else {
       showError(context, error);
     }
@@ -153,10 +169,14 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
         : rx
         ? 'Thuốc kê đơn'
         : 'Chưa xác định phân loại';
+    final isAuthenticated = context.watch<AuthProvider>().isAuthenticated;
+    final explicitlyBlocked = isAuthenticated &&
+        _eligibility != null &&
+        !_eligibility!.canPurchase;
     final canAdd = item.canPurchaseOnline &&
         _quantity <= item.stock &&
         !_eligibilityLoading &&
-        _eligibility?.canPurchase == true;
+        !explicitlyBlocked;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -207,6 +227,20 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
             ),
           ],
         ),
+        if (rx && item.canPurchaseOnline) ...[
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: AppTheme.primaryLight,
+              borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+            ),
+            child: const Text(
+              'Chế độ demo: cho phép đặt mua trực tuyến cả thuốc kê đơn (Rx) khi còn hàng.',
+              style: TextStyle(height: 1.45),
+            ),
+          ),
+        ],
         if (!item.canPurchaseOnline) ...[
           const SizedBox(height: 16),
           Container(
@@ -227,9 +261,9 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
           ),
         ],
         if (item.canPurchaseOnline &&
-            (item.purchaseLimitEnabled ||
-                (!_eligibilityLoading &&
-                    (_eligibility == null || !_eligibility!.canPurchase)))) ...[
+            (!isAuthenticated ||
+                item.purchaseLimitEnabled ||
+                explicitlyBlocked)) ...[
           const SizedBox(height: 16),
           Container(
             width: double.infinity,
@@ -238,22 +272,14 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
               color: AppTheme.primaryLight,
               borderRadius: BorderRadius.circular(AppTheme.radiusSm),
             ),
-            child: _eligibilityLoading
+            child: !isAuthenticated
+                ? const Text(
+                    'Sẵn sàng đặt mua trực tuyến. Bấm Mua ngay hoặc Thêm vào giỏ hàng (yêu cầu đăng nhập tài khoản).',
+                  )
+                : _eligibilityLoading
                 ? const Text('Đang kiểm tra giới hạn mua...')
                 : _eligibility == null
-                    ? Row(
-                        children: [
-                          const Expanded(
-                            child: Text(
-                              'Chưa kiểm tra được điều kiện mua. Vui lòng thử lại.',
-                            ),
-                          ),
-                          TextButton(
-                            onPressed: () => _setQuantity(_quantity),
-                            child: const Text('Kiểm tra lại'),
-                          ),
-                        ],
-                      )
+                    ? const Text('Đang sẵn sàng thêm vào giỏ hàng.')
                     : Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -307,29 +333,39 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
             ],
           ),
         if (item.canPurchaseOnline) const SizedBox(height: 16),
-        if (otc)
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              onPressed: canAdd ? _add : null,
-              icon: const Icon(Icons.add_shopping_cart),
-              label: Text(!item.inStock
-                  ? 'Tạm hết hàng'
-                  : item.onlineSaleAllowed
-                      ? 'Thêm vào giỏ'
-                      : 'Không bán trực tuyến'),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: canAdd ? () => _add(goToCart: false) : null,
+                icon: const Icon(Icons.add_shopping_cart),
+                label: Text(
+                  !item.inStock ? 'Tạm hết hàng' : 'Thêm vào giỏ hàng',
+                ),
+              ),
             ),
-          ),
-        if (rx)
+            const SizedBox(width: 12),
+            Expanded(
+              child: FilledButton.icon(
+                onPressed: canAdd ? () => _add(goToCart: true) : null,
+                icon: const Icon(Icons.flash_on_rounded),
+                label: Text(!item.inStock ? 'Tạm hết hàng' : 'Mua ngay'),
+              ),
+            ),
+          ],
+        ),
+        if (rx) ...[
+          const SizedBox(height: 10),
           SizedBox(
             width: double.infinity,
-            child: OutlinedButton.icon(
+            child: TextButton.icon(
               onPressed: () =>
                   Navigator.pushNamed(context, '/prescription/scan'),
               icon: const Icon(Icons.document_scanner_outlined),
               label: const Text('Quét đơn thuốc in máy'),
             ),
           ),
+        ],
         const SizedBox(height: 32),
         Text(
           'Thông tin sản phẩm',
@@ -355,11 +391,77 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
         ),
         if (item.description?.isNotEmpty == true) ...[
           const SizedBox(height: 24),
-          Text('Mô tả', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 8),
-          Text(item.description!, style: const TextStyle(height: 1.5)),
+          Text('Mô tả & Hướng dẫn',
+              style: Theme.of(context).textTheme.titleLarge),
+          const SizedBox(height: 12),
+          _DescriptionCard(description: item.description!),
         ],
       ],
+    );
+  }
+}
+
+class _DescriptionCard extends StatelessWidget {
+  const _DescriptionCard({required this.description});
+
+  final String description;
+
+  @override
+  Widget build(BuildContext context) {
+    final sections = description
+        .split('\n')
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty)
+        .toList();
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (var i = 0; i < sections.length; i++) ...[
+              if (i > 0) const SizedBox(height: 12),
+              _buildLine(sections[i]),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLine(String line) {
+    final colonIndex = line.indexOf(':');
+    if (colonIndex > 0 && colonIndex < 36) {
+      final heading = line.substring(0, colonIndex).trim();
+      final body = line.substring(colonIndex + 1).trim();
+      if (body.isNotEmpty) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              heading,
+              style: const TextStyle(
+                fontWeight: FontWeight.w700,
+                color: AppTheme.primaryDark,
+                fontSize: 14,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              body,
+              style: const TextStyle(
+                height: 1.55,
+                color: AppTheme.textPrimary,
+              ),
+            ),
+          ],
+        );
+      }
+    }
+    return Text(
+      line,
+      style: const TextStyle(height: 1.55, color: AppTheme.textPrimary),
     );
   }
 }

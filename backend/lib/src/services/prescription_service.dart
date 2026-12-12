@@ -387,11 +387,16 @@ class PrescriptionService {
       final brandScore = _matcher.brandScore(detectedName, brand);
       final dosageScore = _dosageScore(detectedName, row['dosage'] as String?);
 
-      final total =
+      final weighted =
           (genericScore * 0.35) +
           (nameScore * 0.30) +
           (dosageScore * 0.20) +
           (brandScore * 0.15);
+      // Khi tên thuốc trên đơn khớp trực tiếp tên thuốc trong kho (>= 0.90) và
+      // đã qua bộ lọc hàm lượng + đơn vị bán ở trên, không bị hạ điểm vì thiếu
+      // tên hãng (brand) hay hoạt chất tiếng Anh in kèm trên đơn.
+      final total =
+          nameScore >= 0.90 && nameScore > weighted ? nameScore : weighted;
 
       scored.add(
         MatchCandidate(
