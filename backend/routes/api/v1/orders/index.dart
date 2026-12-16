@@ -16,7 +16,12 @@ Future<Response> onRequest(RequestContext context) async {
       final body = await Validator.jsonBody(context);
       final order = await app.orderService.createFromCart(
         userId: claims.userId,
-        shippingAddress: Validator.optionalString(body, 'shipping_address'),
+        recipientName:
+            Validator.optionalString(body, 'recipient_name', max: 120),
+        recipientPhone: Validator.optionalPhone(body, 'recipient_phone'),
+        shippingAddress:
+            Validator.optionalString(body, 'shipping_address', max: 255),
+        paymentMethod: Validator.optionalString(body, 'payment_method', max: 16),
       );
       return okResponse(order.toJson(), statusCode: HttpStatus.created);
 

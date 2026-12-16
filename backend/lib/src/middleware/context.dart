@@ -50,7 +50,7 @@ class AppContext {
         aiClient: aiClient,
         matcher: matcher,
       ),
-      orderService: OrderService(db),
+      orderService: OrderService(db, config: config),
       medicineRepository: MedicineRepository(db),
       categoryRepository: CategoryRepository(db),
       cartRepository: CartRepository(db),

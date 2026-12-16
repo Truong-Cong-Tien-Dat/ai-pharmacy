@@ -118,7 +118,9 @@ Route<dynamic>? _buildRoute(RouteSettings settings) {
     case ['orders', final id]:
       final orderId = int.tryParse(id);
       if (orderId == null) return _notFoundRoute();
-      return route(OrderDetailScreen(orderId: orderId));
+      final args = settings.arguments;
+      final autoOpenQr = args is Map && args['autoOpenQr'] == true;
+      return route(OrderDetailScreen(orderId: orderId, autoOpenQr: autoOpenQr));
 
     case ['prescription', 'scan']:
       return route(const ScanPrescriptionScreen());

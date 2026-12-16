@@ -13,6 +13,8 @@ class AppConfig {
   @visibleForTesting
   factory AppConfig.forTesting({
     String jwtSecret = 'test-secret-test-secret-at-least-32-chars',
+    String publicBaseUrl = 'http://localhost:8080',
+    int port = 8080,
   }) {
     return AppConfig._(
       mysqlHost: '127.0.0.1',
@@ -27,9 +29,9 @@ class AppConfig {
       aiServiceUrl: 'http://127.0.0.1:8000',
       aiTimeout: const Duration(seconds: 5),
       uploadDir: 'storage/test',
-      publicBaseUrl: 'http://localhost:8080',
+      publicBaseUrl: publicBaseUrl,
       maxUploadBytes: 8 * 1024 * 1024,
-      port: 8080,
+      port: port,
     );
   }
   AppConfig._({
@@ -95,7 +97,7 @@ class AppConfig {
         Platform.environment[key] ?? env[key] ?? fallback;
 
     final maxUploadMb = int.tryParse(read('MAX_UPLOAD_MB', '8')) ?? 8;
-    const port = int.fromEnvironment('PORT', defaultValue: 8080);
+    final port = int.tryParse(read('PORT', '8080')) ?? 8080;
 
     return AppConfig._(
       mysqlHost: read('MYSQL_HOST', '127.0.0.1'),

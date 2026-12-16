@@ -61,6 +61,19 @@ class Validator {
     return result;
   }
 
+  /// Kiểm tra số điện thoại tuỳ chọn (8-20 ký tự, cho phép số, +, -, khoảng trắng, ngoặc).
+  static String? optionalPhone(Map<String, dynamic> body, String field) {
+    final phone = optionalString(body, field, max: 32);
+    if (phone == null) return null;
+    if (!RegExp(r'^[0-9+\-\s()]{8,20}$').hasMatch(phone)) {
+      throw AppException.badRequest(
+        'Số điện thoại không hợp lệ',
+        code: 'INVALID_PHONE',
+      );
+    }
+    return phone;
+  }
+
   static int requireInt(
     Map<String, dynamic> body,
     String field, {

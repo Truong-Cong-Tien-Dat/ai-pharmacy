@@ -204,18 +204,24 @@ CREATE TABLE IF NOT EXISTS orders (
   user_id          INT UNSIGNED NOT NULL,
   -- NULL nếu đơn đến từ giỏ hàng, có giá trị nếu đến từ AI prescription
   prescription_id  INT UNSIGNED NULL,
-  -- DRAFT | PENDING_PAYMENT | PAID | PROCESSING | COMPLETED | CANCELLED
-  status           ENUM('DRAFT','PENDING_PAYMENT','PAID','PROCESSING',
-                       'COMPLETED','CANCELLED')
+  -- DRAFT | PENDING_PAYMENT | PENDING_CONFIRMATION | PREPARING | SHIPPING | DELIVERED | CANCELLED
+  status           ENUM('DRAFT','PENDING_PAYMENT','PENDING_CONFIRMATION',
+                       'PREPARING','SHIPPING','DELIVERED','CANCELLED')
                    NOT NULL DEFAULT 'DRAFT',
   total_amount     DECIMAL(15,2) NOT NULL DEFAULT 0,
+  recipient_name   VARCHAR(120) NULL,
+  recipient_phone  VARCHAR(32)  NULL,
   shipping_address TEXT NULL,
+  issue_status     ENUM('NONE','OPEN','RESOLVED') NOT NULL DEFAULT 'NONE',
+  issue_report_text TEXT NULL,
+  issue_reported_at DATETIME NULL,
   created_at       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
                                  ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   KEY idx_orders_user (user_id),
   KEY idx_orders_status (status),
+  KEY idx_orders_issue_status (issue_status),
   KEY idx_orders_prescription (prescription_id),
   CONSTRAINT fk_orders_user FOREIGN KEY (user_id)
     REFERENCES users (id) ON UPDATE CASCADE ON DELETE CASCADE,
@@ -261,6 +267,7 @@ CREATE TABLE IF NOT EXISTS payments (
                                  ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   KEY idx_payments_order (order_id),
+  KEY idx_payments_tx_code (transaction_code),
   CONSTRAINT fk_payments_order FOREIGN KEY (order_id)
     REFERENCES orders (id) ON UPDATE CASCADE ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

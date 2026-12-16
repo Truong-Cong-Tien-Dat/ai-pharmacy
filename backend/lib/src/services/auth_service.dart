@@ -121,11 +121,13 @@ class AuthService {
     return UserProfile.fromRow(result.firstRow!);
   }
 
-  Future<void> updateProfile(
+  Future<UserProfile> updateProfile(
     int userId, {
     String? fullName,
     String? phone,
+    bool clearPhone = false,
     String? address,
+    bool clearAddress = false,
   }) async {
     final fields = <String>[];
     final params = <Object?>[];
@@ -136,10 +138,14 @@ class AuthService {
     if (phone != null) {
       fields.add('phone = ?');
       params.add(phone);
+    } else if (clearPhone) {
+      fields.add('phone = NULL');
     }
     if (address != null) {
       fields.add('address = ?');
       params.add(address);
+    } else if (clearAddress) {
+      fields.add('address = NULL');
     }
     if (fields.isEmpty) {
       throw AppException.badRequest('Không có thông tin nào để cập nhật');
@@ -149,6 +155,7 @@ class AuthService {
       'UPDATE users SET ${fields.join(', ')} WHERE id = ?',
       params,
     );
+    return findProfile(userId);
   }
 
   Future<void> changePassword({

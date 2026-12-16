@@ -4,7 +4,9 @@ library;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../auth/providers/auth_provider.dart';
 import '../../order/providers/order_provider.dart';
+import '../../order/widgets/payment_widgets.dart';
 import '../providers/cart_provider.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
@@ -22,6 +24,53 @@ class CartScreen extends StatefulWidget {
 
 class _CartScreenState extends State<CartScreen> {
   final Map<String, bool?> _eligibilityByItem = {};
+  String _paymentMethod = 'QR';
+  bool _isSubmitting = false;
+  bool _recipientEdited = false;
+  String? _customRecipientName;
+  String? _customRecipientPhone;
+  String? _customShippingAddress;
+
+  AuthProvider? _maybeAuthProvider(BuildContext context, {bool listen = true}) {
+    try {
+      return Provider.of<AuthProvider>(context, listen: listen);
+    } on ProviderNotFoundException {
+      return null;
+    }
+  }
+
+  RecipientData _currentRecipient(BuildContext context, {bool listen = true}) {
+    final user = _maybeAuthProvider(context, listen: listen)?.user;
+    if (_recipientEdited) {
+      return RecipientData(
+        name: _customRecipientName,
+        phone: _customRecipientPhone,
+        address: _customShippingAddress,
+      );
+    }
+    return RecipientData(
+      name: user?.fullName,
+      phone: user?.phone,
+      address: user?.address,
+    );
+  }
+
+  Future<void> _editRecipient(BuildContext context) async {
+    final current = _currentRecipient(context, listen: false);
+    final updated = await showEditRecipientDialog(
+      context,
+      initialName: current.name,
+      initialPhone: current.phone,
+      initialAddress: current.address,
+    );
+    if (updated == null || !mounted) return;
+    setState(() {
+      _recipientEdited = true;
+      _customRecipientName = updated.name;
+      _customRecipientPhone = updated.phone;
+      _customShippingAddress = updated.address;
+    });
+  }
 
   @override
   void initState() {
@@ -32,6 +81,7 @@ class _CartScreenState extends State<CartScreen> {
   }
 
   Future<void> _checkout(BuildContext context) async {
+    if (_isSubmitting) return;
     final cartProvider = context.read<CartProvider>();
     final orderProvider = context.read<OrderProvider>();
 
@@ -40,11 +90,18 @@ class _CartScreenState extends State<CartScreen> {
       return;
     }
 
-    final orderId = await orderProvider.checkout();
-
+    final recipient = _currentRecipient(context, listen: false);
+    setState(() => _isSubmitting = true);
+    final order = await orderProvider.checkout(
+      recipientName: recipient.name,
+      recipientPhone: recipient.phone,
+      shippingAddress: recipient.address,
+      paymentMethod: _paymentMethod,
+    );
     if (!context.mounted) return;
+    setState(() => _isSubmitting = false);
 
-    if (orderId == null) {
+    if (order == null) {
       showError(
         context,
         orderProvider.error ?? 'Không tạo được đơn hàng',
@@ -55,7 +112,12 @@ class _CartScreenState extends State<CartScreen> {
     cartProvider.clearAfterCheckout();
 
     if (!context.mounted) return;
-    await Navigator.of(context).pushNamed('/orders/$orderId');
+    await Navigator.of(context).pushNamed(
+      '/orders/${order.id}',
+      arguments: {
+        'autoOpenQr': _paymentMethod == 'QR' && order.canPay,
+      },
+    );
   }
 
   @override
@@ -91,10 +153,19 @@ class _CartScreenState extends State<CartScreen> {
               : LayoutBuilder(
                   builder: (context, constraints) {
                     final desktop = constraints.maxWidth >= 900;
+                    final recipient = _currentRecipient(context);
                     final summary = _CartSummaryBar(
                       desktop: desktop,
                       totalItems: cart.totalItems,
                       totalPrice: cart.totalPrice,
+                      paymentMethod: _paymentMethod,
+                      isSubmitting: _isSubmitting,
+                      recipientName: recipient.name,
+                      recipientPhone: recipient.phone,
+                      shippingAddress: recipient.address,
+                      onEditRecipient: () => _editRecipient(context),
+                      onPaymentMethodChanged: (m) =>
+                          setState(() => _paymentMethod = m),
                       onCheckout: !canCheckout
                           ? null
                           : () => _checkout(context),
@@ -157,7 +228,7 @@ class _CartScreenState extends State<CartScreen> {
                                         children: [
                                           Expanded(child: list),
                                           const SizedBox(width: 24),
-                                          SizedBox(width: 340, child: summary),
+                                          SizedBox(width: 360, child: summary),
                                         ],
                                       )
                                     : list,
@@ -419,16 +490,33 @@ class _CartSummaryBar extends StatelessWidget {
     required this.desktop,
     required this.totalItems,
     required this.totalPrice,
+    required this.paymentMethod,
+    required this.isSubmitting,
+    required this.onPaymentMethodChanged,
     required this.onCheckout,
+    this.recipientName,
+    this.recipientPhone,
+    this.shippingAddress,
+    this.onEditRecipient,
   });
 
   final bool desktop;
   final int totalItems;
   final double totalPrice;
+  final String paymentMethod;
+  final bool isSubmitting;
+  final String? recipientName;
+  final String? recipientPhone;
+  final String? shippingAddress;
+  final VoidCallback? onEditRecipient;
+  final ValueChanged<String> onPaymentMethodChanged;
   final VoidCallback? onCheckout;
 
   @override
   Widget build(BuildContext context) {
+    final ctaLabel = paymentMethod == 'COD'
+        ? 'Đặt hàng COD'
+        : 'Đặt hàng & Tạo mã QR';
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -440,47 +528,84 @@ class _CartSummaryBar extends StatelessWidget {
       ),
       child: SafeArea(
         top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: desktop ? double.infinity : 380,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  'Tổng cộng ($totalItems sản phẩm)',
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: AppTheme.textSecondary,
-                  ),
+                RecipientInfoCard(
+                  recipientName: recipientName,
+                  recipientPhone: recipientPhone,
+                  shippingAddress: shippingAddress,
+                  onEdit: onEditRecipient,
+                  compact: !desktop,
                 ),
-                const Spacer(),
-                Text(
-                  formatPrice(totalPrice),
-                  style: const TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w700,
-                    color: AppTheme.primaryDark,
+                const SizedBox(height: 12),
+                PaymentMethodSelector(
+                  selectedMethod: paymentMethod,
+                  onChanged: onPaymentMethodChanged,
+                  compact: !desktop,
+                ),
+                const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Tổng cộng ($totalItems sản phẩm)',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
                   ),
+                  const SizedBox(width: 8),
+                  Text(
+                    formatPrice(totalPrice),
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.primaryDark,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: isSubmitting ? null : onCheckout,
+                  icon: isSubmitting
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : Icon(
+                          paymentMethod == 'COD'
+                              ? Icons.local_shipping_outlined
+                              : Icons.qr_code_2_rounded,
+                          size: 20,
+                        ),
+                  label: Text(ctaLabel),
+                ),
+              ),
+              if (onCheckout == null) ...[
+                const SizedBox(height: 8),
+                const Text(
+                  'Kiểm tra tồn kho và điều kiện mua của từng sản phẩm trước khi tạo đơn.',
+                  style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                 ),
               ],
-            ),
-            const SizedBox(height: 14),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: onCheckout,
-                icon: const Icon(Icons.shopping_cart_checkout, size: 20),
-                label: const Text('Tiếp tục tạo đơn'),
-              ),
-            ),
-            if (onCheckout == null) ...[
-              const SizedBox(height: 8),
-              const Text(
-                'Kiểm tra tồn kho và điều kiện mua của từng sản phẩm trước khi tạo đơn.',
-                style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-              ),
             ],
-          ],
+          ),
         ),
+      ),
       ),
     );
   }

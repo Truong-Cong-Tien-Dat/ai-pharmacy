@@ -146,11 +146,24 @@ class OrderApi {
 
   final ApiClient _client;
 
-  /// Tạo đơn từ giỏ hàng (mục 37).
-  Future<Order> createFromCart({String? shippingAddress}) async {
+  /// Tạo đơn từ giỏ hàng (QR mặc định hoặc COD).
+  Future<Order> createFromCart({
+    String? recipientName,
+    String? recipientPhone,
+    String? shippingAddress,
+    String paymentMethod = 'QR',
+  }) async {
     final data = await _client.post(
       '/orders',
-      body: {'shipping_address': shippingAddress},
+      body: {
+        if (recipientName != null && recipientName.trim().isNotEmpty)
+          'recipient_name': recipientName.trim(),
+        if (recipientPhone != null && recipientPhone.trim().isNotEmpty)
+          'recipient_phone': recipientPhone.trim(),
+        if (shippingAddress != null && shippingAddress.trim().isNotEmpty)
+          'shipping_address': shippingAddress.trim(),
+        'payment_method': paymentMethod,
+      },
       authenticated: true,
     );
     return Order.fromJson(data);
@@ -171,14 +184,51 @@ class OrderApi {
     return Order.fromJson(data);
   }
 
-  /// Draft -> chờ thanh toán (nút "Mua ngay", mục 55).
-  Future<Order> checkoutDraft(int id) async {
-    final data = await _client.post('/orders/$id/checkout', authenticated: true);
+  /// Cập nhật thông tin người nhận riêng cho đơn nháp (`DRAFT`).
+  Future<Order> updateDraftRecipient(
+    int id, {
+    String? recipientName,
+    String? recipientPhone,
+    String? shippingAddress,
+  }) async {
+    final data = await _client.patch(
+      '/orders/$id/recipient',
+      body: {
+        'recipient_name': recipientName?.trim() ?? '',
+        'recipient_phone': recipientPhone?.trim() ?? '',
+        'shipping_address': shippingAddress?.trim() ?? '',
+      },
+      authenticated: true,
+    );
     return Order.fromJson(data);
   }
 
-  /// Thanh toán giả lập (mục 38).
-  Future<Order> pay(int id, {String method = 'MOCK'}) async {
+  /// Chọn/xác nhận phương thức thanh toán cho đơn nháp hoặc chờ thanh toán.
+  Future<Order> checkoutDraft(
+    int id, {
+    String paymentMethod = 'QR',
+    String? recipientName,
+    String? recipientPhone,
+    String? shippingAddress,
+  }) async {
+    final data = await _client.post(
+      '/orders/$id/checkout',
+      body: {
+        'payment_method': paymentMethod,
+        if (recipientName != null && recipientName.trim().isNotEmpty)
+          'recipient_name': recipientName.trim(),
+        if (recipientPhone != null && recipientPhone.trim().isNotEmpty)
+          'recipient_phone': recipientPhone.trim(),
+        if (shippingAddress != null && shippingAddress.trim().isNotEmpty)
+          'shipping_address': shippingAddress.trim(),
+      },
+      authenticated: true,
+    );
+    return Order.fromJson(data);
+  }
+
+  /// Xác nhận thanh toán QR qua API (dự phòng nút Demo hoặc quét nhanh).
+  Future<Order> pay(int id, {String method = 'QR'}) async {
     final data = await _client.post(
       '/orders/$id/pay',
       body: {'method': method},
@@ -188,6 +238,16 @@ class OrderApi {
     // Endpoint trả về {status, order, payment}.
     final order = data['order'];
     if (order is Map<String, dynamic>) return Order.fromJson(order);
+    return Order.fromJson(data);
+  }
+
+  /// Khách hàng báo cáo sự cố (chỉ áp dụng khi đơn đã giao).
+  Future<Order> reportIssue(int id, {required String issueReportText}) async {
+    final data = await _client.post(
+      '/orders/$id/report-issue',
+      body: {'issue_report_text': issueReportText},
+      authenticated: true,
+    );
     return Order.fromJson(data);
   }
 
@@ -251,10 +311,22 @@ class PrescriptionApi {
   }
 
   /// Tạo draft order từ đơn thuốc (mục 13).
-  Future<Order> createOrder(int prescriptionId, {String? shippingAddress}) async {
+  Future<Order> createOrder(
+    int prescriptionId, {
+    String? recipientName,
+    String? recipientPhone,
+    String? shippingAddress,
+  }) async {
     final data = await _client.post(
       '/prescriptions/$prescriptionId/create-order',
-      body: {'shipping_address': shippingAddress},
+      body: {
+        if (recipientName != null && recipientName.trim().isNotEmpty)
+          'recipient_name': recipientName.trim(),
+        if (recipientPhone != null && recipientPhone.trim().isNotEmpty)
+          'recipient_phone': recipientPhone.trim(),
+        if (shippingAddress != null && shippingAddress.trim().isNotEmpty)
+          'shipping_address': shippingAddress.trim(),
+      },
       authenticated: true,
     );
     return Order.fromJson(data);
@@ -342,6 +414,24 @@ class AuthApi {
     final data = await _client.get('/auth/me', authenticated: true);
     return UserProfile.fromJson(data);
   }
+
+  /// Cập nhật hồ sơ liên hệ mặc định (`full_name`, `phone`, `address`).
+  Future<UserProfile> updateProfile({
+    required String fullName,
+    String? phone,
+    String? address,
+  }) async {
+    final data = await _client.patch(
+      '/auth/me',
+      body: {
+        'full_name': fullName.trim(),
+        'phone': phone?.trim() ?? '',
+        'address': address?.trim() ?? '',
+      },
+      authenticated: true,
+    );
+    return UserProfile.fromJson(data);
+  }
 }
 
 class AdminApi {
@@ -381,10 +471,14 @@ class AdminApi {
     return MedicineCategory.fromJson(data);
   }
 
-  Future<List<Order>> listOrders({String? status}) async {
+  Future<List<Order>> listOrders({String? status, String? issueStatus}) async {
     final raw = await _client.getRaw(
       '/admin/orders',
-      query: {'status': status},
+      query: {
+        'status': status,
+        'issue_status': issueStatus,
+        'limit': 100,
+      },
       authenticated: true,
     );
 
@@ -399,6 +493,14 @@ class AdminApi {
     final data = await _client.put(
       '/admin/orders/$orderId/status',
       body: {'status': status},
+      authenticated: true,
+    );
+    return Order.fromJson(data);
+  }
+
+  Future<Order> resolveOrderIssue(int orderId) async {
+    final data = await _client.patch(
+      '/admin/orders/$orderId/resolve-issue',
       authenticated: true,
     );
     return Order.fromJson(data);

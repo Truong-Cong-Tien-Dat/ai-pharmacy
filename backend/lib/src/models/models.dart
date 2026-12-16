@@ -219,16 +219,26 @@ class Order {
     required this.prescriptionId,
     required this.status,
     required this.totalAmount,
+    this.recipientName,
+    this.recipientPhone,
     required this.shippingAddress,
     required this.createdAt,
     required this.updatedAt,
     this.items = const [],
     this.paymentStatus,
+    this.paymentMethod,
+    this.transactionCode,
+    this.qrPaymentUrl,
+    this.issueStatus = OrderIssueStatus.none,
+    this.issueReportText,
+    this.issueReportedAt,
+    this.customerName,
   });
 
   factory Order.fromRow(
     Map<String, dynamic> row, {
     List<OrderItem> items = const [],
+    String? qrPaymentUrl,
   }) {
     final rawPayment = row['payment_status'] as String?;
     return Order(
@@ -237,6 +247,8 @@ class Order {
       prescriptionId: row['prescription_id'] as int?,
       status: OrderStatus.fromValue(row['status'] as String?),
       totalAmount: _toDouble(row['total_amount']),
+      recipientName: row['recipient_name'] as String?,
+      recipientPhone: row['recipient_phone'] as String?,
       shippingAddress: row['shipping_address'] as String?,
       createdAt:
           (row['created_at'] as DateTime?)?.toIso8601String() ??
@@ -253,6 +265,15 @@ class Order {
               (s) => s.value == rawPayment,
               orElse: () => PaymentStatus.pending,
             ),
+      paymentMethod: row['payment_method'] as String?,
+      transactionCode: row['transaction_code'] as String?,
+      qrPaymentUrl: qrPaymentUrl,
+      issueStatus: OrderIssueStatus.fromValue(row['issue_status'] as String?),
+      issueReportText: row['issue_report_text'] as String?,
+      issueReportedAt:
+          (row['issue_reported_at'] as DateTime?)?.toIso8601String() ??
+          row['issue_reported_at']?.toString(),
+      customerName: row['full_name'] as String?,
     );
   }
 
@@ -261,11 +282,20 @@ class Order {
   final int? prescriptionId;
   final OrderStatus status;
   final double totalAmount;
+  final String? recipientName;
+  final String? recipientPhone;
   final String? shippingAddress;
   final String createdAt;
   final String updatedAt;
   final List<OrderItem> items;
   final PaymentStatus? paymentStatus;
+  final String? paymentMethod;
+  final String? transactionCode;
+  final String? qrPaymentUrl;
+  final OrderIssueStatus issueStatus;
+  final String? issueReportText;
+  final String? issueReportedAt;
+  final String? customerName;
 
   String get orderNo => 'HD${id.toString().padLeft(6, '0')}';
 
@@ -276,12 +306,21 @@ class Order {
     'id': id,
     'order_no': orderNo,
     'user_id': userId,
+    if (customerName != null) 'customer_name': customerName,
     'prescription_id': prescriptionId,
     'source': source,
     'status': status.value,
     'total_amount': totalAmount,
+    'recipient_name': recipientName,
+    'recipient_phone': recipientPhone,
     'shipping_address': shippingAddress,
     'payment_status': paymentStatus?.value,
+    'payment_method': paymentMethod,
+    'transaction_code': transactionCode,
+    'qr_payment_url': qrPaymentUrl,
+    'issue_status': issueStatus.value,
+    'issue_report_text': issueReportText,
+    'issue_reported_at': issueReportedAt,
     'items': items.map((e) => e.toJson()).toList(),
     'created_at': createdAt,
     'updated_at': updatedAt,

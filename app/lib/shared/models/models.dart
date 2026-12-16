@@ -313,9 +313,18 @@ class Order {
     required this.createdAt,
     this.orderNo = '',
     this.source = '',
+    this.recipientName,
+    this.recipientPhone,
     this.shippingAddress,
     this.prescriptionId,
     this.paymentStatus,
+    this.paymentMethod,
+    this.transactionCode,
+    this.qrPaymentUrl,
+    this.issueStatus = issueNone,
+    this.issueReportText,
+    this.issueReportedAt,
+    this.customerName,
     this.items = const [],
   });
 
@@ -325,23 +334,70 @@ class Order {
   final double totalAmount;
   final String createdAt;
   final String source;
+  final String? recipientName;
+  final String? recipientPhone;
   final String? shippingAddress;
   final int? prescriptionId;
   final String? paymentStatus;
+  final String? paymentMethod;
+  final String? transactionCode;
+  final String? qrPaymentUrl;
+  final String issueStatus;
+  final String? issueReportText;
+  final String? issueReportedAt;
+  final String? customerName;
   final List<OrderItem> items;
 
   static const String statusDraft = 'DRAFT';
   static const String statusPendingPayment = 'PENDING_PAYMENT';
-  static const String statusPaid = 'PAID';
-  static const String statusProcessing = 'PROCESSING';
-  static const String statusCompleted = 'COMPLETED';
+  static const String statusPendingConfirmation = 'PENDING_CONFIRMATION';
+  static const String statusPreparing = 'PREPARING';
+  static const String statusShipping = 'SHIPPING';
+  static const String statusDelivered = 'DELIVERED';
   static const String statusCancelled = 'CANCELLED';
+
+  static const String issueNone = 'NONE';
+  static const String issueOpen = 'OPEN';
+  static const String issueResolved = 'RESOLVED';
+
+  static String normalizeStatus(String? raw) => switch (raw) {
+    'PAID' => statusPendingConfirmation,
+    'PROCESSING' => statusPreparing,
+    'COMPLETED' => statusDelivered,
+    null => statusDraft,
+    _ => raw,
+  };
 
   bool get isDraft => status == statusDraft;
   bool get isPendingPayment => status == statusPendingPayment;
+  bool get isPendingConfirmation => status == statusPendingConfirmation;
+  bool get isPreparing => status == statusPreparing;
+  bool get isShipping => status == statusShipping;
+  bool get isDelivered => status == statusDelivered;
+  bool get isCancelled => status == statusCancelled;
 
-  /// Có thể thanh toán được không (mục 14).
+  bool get isCod => paymentMethod?.toUpperCase() == 'COD';
+  bool get isQr => paymentMethod?.toUpperCase() == 'QR';
+
+  /// Có thể thanh toán được không (chỉ áp dụng khi đơn đang chờ thanh toán).
   bool get canPay => status == statusPendingPayment;
+
+  /// Cho phép huỷ khi là đơn nháp, chờ thanh toán, hoặc đơn COD chưa xác nhận.
+  bool get canCancel =>
+      isDraft || isPendingPayment || (isPendingConfirmation && isCod);
+
+  bool get hasOpenIssue => issueStatus == issueOpen;
+  bool get hasResolvedIssue => issueStatus == issueResolved;
+  bool get canReportIssue => isDelivered && issueStatus == issueNone;
+
+  /// Vị trí trong thanh tiến trình 4 bước kiểu Shopee (-1 nếu chưa vào luồng xử lý).
+  int get trackingStepIndex => switch (status) {
+    statusPendingConfirmation => 0,
+    statusPreparing => 1,
+    statusShipping => 2,
+    statusDelivered => 3,
+    _ => -1,
+  };
 
   /// Đơn đến từ AI prescription hay từ giỏ hàng.
   bool get fromPrescription => prescriptionId != null;
@@ -349,19 +405,28 @@ class Order {
   String get statusLabel => switch (status) {
     statusDraft => 'Nháp',
     statusPendingPayment => 'Chờ thanh toán',
-    statusPaid => 'Đã thanh toán',
-    statusProcessing => 'Đang xử lý',
-    statusCompleted => 'Hoàn tất',
+    statusPendingConfirmation => 'Chờ xác nhận',
+    statusPreparing => 'Chờ lấy hàng',
+    statusShipping => 'Chờ giao hàng',
+    statusDelivered => 'Đã giao',
     statusCancelled => 'Đã huỷ',
     _ => status,
   };
 
   String? get paymentStatusLabel => switch (paymentStatus) {
     'SUCCESS' => 'Thành công',
-    'PENDING' => 'Đang xử lý',
+    'PENDING' => 'Chờ thanh toán',
     'FAILED' => 'Thất bại',
     null => null,
     _ => 'Không xác định',
+  };
+
+  String? get paymentMethodLabel => switch (paymentMethod?.toUpperCase()) {
+    'QR' => 'Thanh toán qua mã QR',
+    'COD' => 'Thanh toán khi nhận hàng (COD)',
+    'MOCK' => 'Thanh toán giả lập',
+    null => null,
+    _ => paymentMethod,
   };
 
   factory Order.fromJson(Map<String, dynamic> json) {
@@ -369,15 +434,24 @@ class Order {
     return Order(
       id: _asInt(json['id']),
       orderNo: json['order_no']?.toString() ?? '',
-      status: json['status']?.toString() ?? statusDraft,
+      status: normalizeStatus(json['status']?.toString()),
       totalAmount: _asDouble(json['total_amount']),
       createdAt: json['created_at']?.toString() ?? '',
       source: json['source']?.toString() ?? '',
+      recipientName: json['recipient_name']?.toString(),
+      recipientPhone: json['recipient_phone']?.toString(),
       shippingAddress: json['shipping_address']?.toString(),
       prescriptionId: json['prescription_id'] == null
           ? null
           : _asInt(json['prescription_id']),
       paymentStatus: json['payment_status']?.toString(),
+      paymentMethod: json['payment_method']?.toString(),
+      transactionCode: json['transaction_code']?.toString(),
+      qrPaymentUrl: json['qr_payment_url']?.toString(),
+      issueStatus: json['issue_status']?.toString() ?? issueNone,
+      issueReportText: json['issue_report_text']?.toString(),
+      issueReportedAt: json['issue_reported_at']?.toString(),
+      customerName: json['customer_name']?.toString(),
       items: rawItems is List
           ? rawItems
                 .whereType<Map<String, dynamic>>()

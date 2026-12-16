@@ -34,6 +34,7 @@ class _AdminScreenState extends State<AdminScreen> {
   int _medicineTotal = 0;
   int _medicinePage = 1;
   int _section = 0;
+  String? _orderFilter;
   bool _isLoading = true;
   String? _error;
 
@@ -106,6 +107,18 @@ class _AdminScreenState extends State<AdminScreen> {
       await _api.updateOrderStatus(orderId: order.id, status: status);
       if (!mounted) return;
       showSuccess(context, 'Đã cập nhật đơn ${order.orderNo}');
+      _load();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      showError(context, e.message);
+    }
+  }
+
+  Future<void> _resolveIssue(Order order) async {
+    try {
+      await _api.resolveOrderIssue(order.id);
+      if (!mounted) return;
+      showSuccess(context, 'Đã xác nhận xử lý sự cố cho đơn ${order.orderNo}');
       _load();
     } on ApiException catch (e) {
       if (!mounted) return;
@@ -194,42 +207,44 @@ class _AdminScreenState extends State<AdminScreen> {
             ),
       body: desktop
           ? Row(children: [
-              Container(
-                width: 230,
-                decoration: const BoxDecoration(
-                  color: AppTheme.surface,
-                  border: Border(right: BorderSide(color: AppTheme.border)),
-                ),
-                child: Column(
-                  children: [
-                    Expanded(
-                      child: ListView(children: [
-                        const Padding(
-                          padding: EdgeInsets.fromLTRB(20, 24, 20, 16),
-                          child: Text('ĐIỀU HƯỚNG',
-                              style: TextStyle(
-                                  color: AppTheme.textSecondary,
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 11)),
-                        ),
-                        for (var i = 0; i < labels.length; i++)
-                          ListTile(
-                            leading: Icon(icons[i]),
-                            title: Text(labels[i]),
-                            selected: i == _section,
-                            onTap: () => setState(() => _section = i),
+              Material(
+                color: AppTheme.surface,
+                child: Container(
+                  width: 230,
+                  decoration: const BoxDecoration(
+                    border: Border(right: BorderSide(color: AppTheme.border)),
+                  ),
+                  child: Column(
+                    children: [
+                      Expanded(
+                        child: ListView(children: [
+                          const Padding(
+                            padding: EdgeInsets.fromLTRB(20, 24, 20, 16),
+                            child: Text('ĐIỀU HƯỚNG',
+                                style: TextStyle(
+                                    color: AppTheme.textSecondary,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 11)),
                           ),
-                      ]),
-                    ),
-                    const Divider(height: 1),
-                    ListTile(
-                      leading: const Icon(Icons.logout_rounded,
-                          color: AppTheme.error),
-                      title: const Text('Đăng xuất',
-                          style: TextStyle(color: AppTheme.error)),
-                      onTap: () => _logout(context),
-                    ),
-                  ],
+                          for (var i = 0; i < labels.length; i++)
+                            ListTile(
+                              leading: Icon(icons[i]),
+                              title: Text(labels[i]),
+                              selected: i == _section,
+                              onTap: () => setState(() => _section = i),
+                            ),
+                        ]),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.logout_rounded,
+                            color: AppTheme.error),
+                        title: const Text('Đăng xuất',
+                            style: TextStyle(color: AppTheme.error)),
+                        onTap: () => _logout(context),
+                      ),
+                    ],
+                  ),
                 ),
               ),
               Expanded(child: content),
@@ -318,14 +333,14 @@ class _AdminScreenState extends State<AdminScreen> {
         const SizedBox(height: 12),
         LayoutBuilder(builder: (context, constraints) {
           final orders = _orders
-              .where((order) => order.status == Order.statusPaid)
+              .where((order) => order.status == Order.statusPendingConfirmation)
               .take(3)
               .toList();
           final scans = _prescriptions.take(3).toList();
           final orderPanel = _dashboardPanel(
-            title: 'Đơn cần xử lý',
+            title: 'Đơn chờ xác nhận',
             icon: Icons.receipt_long_outlined,
-            empty: 'Chưa có đơn đã thanh toán cần xử lý.',
+            empty: 'Chưa có đơn chờ xác nhận cần xử lý.',
             onOpen: () => setState(() => _section = 4),
             rows: [
               for (final order in orders)
@@ -877,12 +892,49 @@ class _AdminScreenState extends State<AdminScreen> {
     if (saved == true && mounted) _load();
   }
 
+  (String, String)? _nextOrderTransition(Order order) => switch (order.status) {
+        Order.statusPendingConfirmation => (
+          'Xác nhận đơn',
+          Order.statusPreparing,
+        ),
+        Order.statusPreparing => (
+          'Giao cho vận chuyển',
+          Order.statusShipping,
+        ),
+        Order.statusShipping => (
+          'Xác nhận đã giao',
+          Order.statusDelivered,
+        ),
+        _ => null,
+      };
+
   Widget _buildOrdersTab() {
-    final pending = _orders.where((o) => o.canPay).toList();
-    final paid = _orders.where((o) => o.status == Order.statusPaid).toList();
-    final others = _orders
-        .where((o) => !o.canPay && o.status != Order.statusPaid)
+    final pendingConfirm = _orders
+        .where((o) => o.status == Order.statusPendingConfirmation)
         .toList();
+    final inTransit = _orders
+        .where((o) =>
+            o.status == Order.statusPreparing ||
+            o.status == Order.statusShipping)
+        .toList();
+    final openIssues = _orders.where((o) => o.hasOpenIssue).toList();
+
+    final filters = <(String, String?)>[
+      ('Tất cả (${_orders.length})', null),
+      ('Sự cố mở (${openIssues.length})', 'ISSUES_OPEN'),
+      ('Chờ xác nhận', Order.statusPendingConfirmation),
+      ('Chờ lấy hàng', Order.statusPreparing),
+      ('Chờ giao hàng', Order.statusShipping),
+      ('Đã giao', Order.statusDelivered),
+      ('Chờ thanh toán', Order.statusPendingPayment),
+      ('Đã hủy', Order.statusCancelled),
+    ];
+
+    final filtered = switch (_orderFilter) {
+      null => _orders,
+      'ISSUES_OPEN' => openIssues,
+      final status => _orders.where((o) => o.status == status).toList(),
+    };
 
     return RefreshIndicator(
       onRefresh: _load,
@@ -892,56 +944,69 @@ class _AdminScreenState extends State<AdminScreen> {
           child: ListView(
             padding: const EdgeInsets.all(28),
             children: [
-          _StatRow(
-            stats: [
-              _StatData('Chờ thanh toán', '${pending.length}', AppTheme.warning),
-              _StatData('Đã thanh toán', '${paid.length}', AppTheme.success),
-              _StatData('Tổng', '${_orders.length}', AppTheme.primary),
-            ],
-          ),
-          const SizedBox(height: 20),
-
-          if (_orders.isEmpty)
-            const Padding(
-              padding: EdgeInsets.only(top: 60),
-              child: EmptyState(
-                icon: Icons.receipt_long_outlined,
-                title: 'Chưa có đơn hàng',
+              _StatRow(
+                stats: [
+                  _StatData(
+                    'Chờ xác nhận',
+                    '${pendingConfirm.length}',
+                    AppTheme.warning,
+                  ),
+                  _StatData(
+                    'Đang chuẩn bị / giao',
+                    '${inTransit.length}',
+                    AppTheme.primary,
+                  ),
+                  _StatData(
+                    'Sự cố mở (!)',
+                    '${openIssues.length}',
+                    openIssues.isEmpty ? AppTheme.success : AppTheme.error,
+                  ),
+                  _StatData('Tổng đơn', '${_orders.length}', AppTheme.primaryDark),
+                ],
               ),
-            ),
-
-          if (paid.isNotEmpty) ...[
-            const _SectionTitle('Cần xử lý'),
-            ...paid.map(
-              (order) => _OrderRow(
-                order: order,
-                actionLabel: 'Bắt đầu xử lý',
-                onAction: () => _updateStatus(order, Order.statusProcessing),
+              const SizedBox(height: 18),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final filter in filters) ...[
+                      ChoiceChip(
+                        label: Text(filter.$1),
+                        selected: _orderFilter == filter.$2,
+                        selectedColor: filter.$2 == 'ISSUES_OPEN'
+                            ? AppTheme.error.withValues(alpha: 0.16)
+                            : null,
+                        onSelected: (_) =>
+                            setState(() => _orderFilter = filter.$2),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(height: 16),
-          ],
-
-          if (pending.isNotEmpty) ...[
-            const _SectionTitle('Chờ thanh toán'),
-            ...pending.map((order) => _OrderRow(order: order)),
-            const SizedBox(height: 16),
-          ],
-
-          if (others.isNotEmpty) ...[
-            const _SectionTitle('Khác'),
-            ...others.map(
-              (order) => _OrderRow(
-                order: order,
-                actionLabel: order.status == Order.statusProcessing
-                    ? 'Hoàn tất đơn'
-                    : null,
-                onAction: order.status == Order.statusProcessing
-                    ? () => _updateStatus(order, Order.statusCompleted)
-                    : null,
-              ),
-            ),
-          ],
+              const SizedBox(height: 20),
+              if (filtered.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.only(top: 60),
+                  child: EmptyState(
+                    icon: Icons.receipt_long_outlined,
+                    title: 'Không có đơn hàng phù hợp bộ lọc',
+                  ),
+                )
+              else
+                ...filtered.map((order) {
+                  final next = _nextOrderTransition(order);
+                  return _OrderRow(
+                    order: order,
+                    actionLabel: next?.$1,
+                    onAction: next == null
+                        ? null
+                        : () => _updateStatus(order, next.$2),
+                    onResolveIssue: order.hasOpenIssue
+                        ? () => _resolveIssue(order)
+                        : null,
+                  );
+                }),
             ],
           ),
         ),
@@ -1115,16 +1180,26 @@ class _OrderRow extends StatelessWidget {
     required this.order,
     this.actionLabel,
     this.onAction,
+    this.onResolveIssue,
   });
 
   final Order order;
   final String? actionLabel;
   final VoidCallback? onAction;
+  final VoidCallback? onResolveIssue;
 
   @override
   Widget build(BuildContext context) {
+    final hasOpenIssue = order.hasOpenIssue;
     return Card(
-      margin: const EdgeInsets.only(bottom: 10),
+      margin: const EdgeInsets.only(bottom: 12),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(
+          color: hasOpenIssue ? AppTheme.error : AppTheme.border,
+          width: hasOpenIssue ? 1.5 : 1,
+        ),
+      ),
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
@@ -1139,20 +1214,57 @@ class _OrderRow extends StatelessWidget {
                     fontWeight: FontWeight.w700,
                   ),
                 ),
+                if (order.paymentMethod != null) ...[
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppTheme.primaryLight,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      '${order.paymentMethod!.toUpperCase()}'
+                      '${order.paymentStatusLabel != null ? ' · ${order.paymentStatusLabel}' : ''}',
+                      style: const TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.primaryDark,
+                      ),
+                    ),
+                  ),
+                ],
+                if (hasOpenIssue) ...[
+                  const SizedBox(width: 8),
+                  StatusBadge.error('SỰ CỐ MỞ (!)'),
+                ] else if (order.hasResolvedIssue) ...[
+                  const SizedBox(width: 8),
+                  StatusBadge.success('Đã xử lý sự cố'),
+                ],
                 const Spacer(),
                 switch (order.status) {
-                  Order.statusPaid || Order.statusCompleted =>
+                  Order.statusDelivered =>
                     StatusBadge.success(order.statusLabel),
                   Order.statusCancelled =>
                     StatusBadge.error(order.statusLabel),
-                  Order.statusPendingPayment || Order.statusProcessing =>
+                  Order.statusPendingPayment ||
+                  Order.statusPendingConfirmation ||
+                  Order.statusPreparing =>
                     StatusBadge.pending(order.statusLabel),
+                  Order.statusShipping => StatusBadge(
+                    label: order.statusLabel,
+                    color: AppTheme.primary,
+                    icon: Icons.local_shipping_outlined,
+                  ),
                   _ => StatusBadge.neutral(order.statusLabel),
                 },
               ],
             ),
             const SizedBox(height: 6),
             Text(
+              '${order.customerName?.isNotEmpty == true ? '${order.customerName} • ' : ''}'
               '${order.items.length} sản phẩm • '
               '${formatPrice(order.totalAmount)} • '
               '${formatDateTime(order.createdAt)}',
@@ -1161,14 +1273,129 @@ class _OrderRow extends StatelessWidget {
                 color: AppTheme.textSecondary,
               ),
             ),
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: AppTheme.surface,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: AppTheme.border),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Người nhận: ${order.recipientName?.isNotEmpty == true ? order.recipientName! : (order.customerName ?? 'Chưa cập nhật')}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'SĐT nhận hàng: ${order.recipientPhone?.isNotEmpty == true ? order.recipientPhone! : 'Chưa cập nhật'}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Địa chỉ giao hàng: ${order.shippingAddress?.isNotEmpty == true ? order.shippingAddress! : 'Chưa cập nhật'}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (hasOpenIssue) ...[
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppTheme.error.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: AppTheme.error.withValues(alpha: 0.4),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Row(
+                      children: [
+                        Icon(
+                          Icons.report_problem_rounded,
+                          size: 16,
+                          color: AppTheme.error,
+                        ),
+                        SizedBox(width: 6),
+                        Text(
+                          'Phản ánh sự cố từ khách hàng',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.error,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      order.issueReportText ?? '(Không có nội dung)',
+                      style: const TextStyle(fontSize: 13, height: 1.4),
+                    ),
+                    if (order.issueReportedAt != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        'Thời gian báo: ${formatDateTime(order.issueReportedAt!)}',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                    ],
+                    if (onResolveIssue != null) ...[
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.icon(
+                          onPressed: onResolveIssue,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: AppTheme.error,
+                            minimumSize: const Size.fromHeight(38),
+                          ),
+                          icon: const Icon(Icons.task_alt_rounded, size: 18),
+                          label: const Text('Xác nhận đã xử lý sự cố'),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ] else if (order.hasResolvedIssue &&
+                order.issueReportText?.isNotEmpty == true) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Sự cố đã xử lý: ${order.issueReportText}',
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: AppTheme.textSecondary,
+                ),
+              ),
+            ],
             if (actionLabel != null && onAction != null) ...[
               const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
-                child: OutlinedButton(
+                child: FilledButton.tonal(
                   onPressed: onAction,
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(38),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(40),
                   ),
                   child: Text(actionLabel!),
                 ),

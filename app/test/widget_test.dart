@@ -4,15 +4,28 @@
 /// phần kiểm thử tập trung vào giao diện và trạng thái.
 library;
 
+import 'dart:convert';
+
 import 'package:ai_pharmacy/core/api/api_client.dart';
 import 'package:ai_pharmacy/core/storage/storage_service.dart';
 import 'package:ai_pharmacy/core/utils/formatters.dart';
+import 'package:ai_pharmacy/features/admin/admin_screen.dart';
 import 'package:ai_pharmacy/features/auth/providers/auth_provider.dart';
+import 'package:ai_pharmacy/features/cart/providers/cart_provider.dart';
+import 'package:ai_pharmacy/features/cart/screens/cart_screen.dart';
+import 'package:ai_pharmacy/features/medicine/providers/medicine_provider.dart';
+import 'package:ai_pharmacy/features/order/providers/order_provider.dart';
+import 'package:ai_pharmacy/features/order/screens/order_detail_screen.dart';
+import 'package:ai_pharmacy/features/order/widgets/payment_widgets.dart';
 import 'package:ai_pharmacy/features/prescription/providers/prescription_provider.dart';
+import 'package:ai_pharmacy/features/profile/profile_screen.dart';
 import 'package:ai_pharmacy/shared/models/models.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:provider/provider.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
 /// ApiClient giả: mọi lời gọi mạng đều thất bại có kiểm soát.
 class _FakeApiClient implements ApiClient {
@@ -440,6 +453,745 @@ void main() {
       expect(medicine.name, 'X');
     });
   });
+
+  group('Shopee 4-step tracking, QR/COD & Issue reporting', () {
+    test('Order parses Shopee statuses, paymentMethod, qrPaymentUrl & issue fields', () {
+      final order = Order.fromJson({
+        'id': 88,
+        'order_no': 'HD000088',
+        'status': 'DELIVERED',
+        'total_amount': 185000,
+        'payment_method': 'COD',
+        'payment_status': 'SUCCESS',
+        'transaction_code': 'COD88_1234',
+        'issue_status': 'OPEN',
+        'issue_report_text': 'Chưa nhận được hàng',
+        'issue_reported_at': '2026-12-16T12:00:00',
+      });
+      expect(order.statusLabel, 'Đã giao');
+      expect(order.trackingStepIndex, 3);
+      expect(order.isCod, isTrue);
+      expect(order.hasOpenIssue, isTrue);
+      expect(order.canReportIssue, isFalse);
+
+      final pendingCod = Order.fromJson({
+        'id': 89,
+        'status': 'PENDING_CONFIRMATION',
+        'payment_method': 'COD',
+      });
+      expect(pendingCod.canCancel, isTrue);
+      expect(pendingCod.trackingStepIndex, 0);
+
+      final pendingQr = Order.fromJson({
+        'id': 90,
+        'status': 'PENDING_PAYMENT',
+        'payment_method': 'QR',
+        'qr_payment_url': 'http://192.168.1.5:8081/pay/qr/QR90',
+      });
+      expect(pendingQr.isQr, isTrue);
+      expect(pendingQr.canPay, isTrue);
+      expect(pendingQr.qrPaymentUrl, 'http://192.168.1.5:8081/pay/qr/QR90');
+
+      expect(
+        Order.fromJson({'id': 1, 'status': 'PAID'}).status,
+        Order.statusPendingConfirmation,
+      );
+    });
+
+    testWidgets('PaymentMethodSelector switches between QR and COD', (tester) async {
+      var selected = 'QR';
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (_, setState) => PaymentMethodSelector(
+                selectedMethod: selected,
+                onChanged: (val) => setState(() => selected = val),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.text('Thanh toán qua mã QR'), findsOneWidget);
+      expect(find.text('Thanh toán khi nhận hàng (COD)'), findsOneWidget);
+
+      await tester.tap(find.text('Thanh toán khi nhận hàng (COD)'));
+      await tester.pump();
+      expect(selected, 'COD');
+    });
+
+    testWidgets('ShopeeOrderStepper renders 4 tracking steps', (tester) async {
+      final order = Order.fromJson({'id': 5, 'status': 'SHIPPING'});
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: ShopeeOrderStepper(order: order)),
+        ),
+      );
+      expect(find.text('Chờ xác nhận'), findsOneWidget);
+      expect(find.text('Chờ lấy hàng'), findsOneWidget);
+      expect(find.text('Chờ giao hàng'), findsOneWidget);
+      expect(find.text('Đã giao'), findsOneWidget);
+    });
+
+    testWidgets('QrPaymentDialog polls every 2s and auto-closes when paid on phone', (tester) async {
+      var polls = 0;
+      const utf8Headers = {'content-type': 'application/json; charset=utf-8'};
+      final client = ApiClient(
+        tokenStore: _StaticTokenStore(),
+        httpClient: MockClient((request) async {
+          if (request.url.path.endsWith('/orders/77')) {
+            polls++;
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'data': {
+                  'id': 77,
+                  'order_no': 'HD000077',
+                  'status': polls >= 1 ? 'PENDING_CONFIRMATION' : 'PENDING_PAYMENT',
+                  'total_amount': 50000,
+                  'payment_method': 'QR',
+                  'payment_status': polls >= 1 ? 'SUCCESS' : 'PENDING',
+                  'transaction_code': 'QR77_111',
+                },
+              }),
+              200,
+              headers: utf8Headers,
+            );
+          }
+          return http.Response(
+            jsonEncode({'success': true, 'data': []}),
+            200,
+            headers: utf8Headers,
+          );
+        }),
+      );
+      final orderProvider = OrderProvider(client: client);
+      final qrOrder = Order.fromJson({
+        'id': 77,
+        'order_no': 'HD000077',
+        'status': 'PENDING_PAYMENT',
+        'total_amount': 50000,
+        'payment_method': 'QR',
+        'payment_status': 'PENDING',
+        'transaction_code': 'QR77_111',
+        'qr_payment_url': 'http://192.168.1.10:8081/pay/qr/QR77_111',
+      });
+
+      bool? paidResult;
+      await tester.pumpWidget(
+        ChangeNotifierProvider.value(
+          value: orderProvider,
+          child: MaterialApp(
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: ElevatedButton(
+                  onPressed: () async {
+                    paidResult = await showQrPaymentDialog(context, order: qrOrder);
+                  },
+                  child: const Text('Open QR'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open QR'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.byType(QrImageView), findsOneWidget);
+      expect(find.text('Xác nhận đã chuyển khoản (Demo)'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+
+      expect(polls, greaterThanOrEqualTo(1));
+      expect(paidResult, isTrue);
+      expect(find.byType(QrImageView), findsNothing);
+    });
+
+    testWidgets('QrPaymentDialog fallback Demo button calls /pay API and closes', (tester) async {
+      var payCalled = false;
+      const utf8Headers = {'content-type': 'application/json; charset=utf-8'};
+      final client = ApiClient(
+        tokenStore: _StaticTokenStore(),
+        httpClient: MockClient((request) async {
+          if (request.url.path.endsWith('/orders/78/pay') &&
+              request.method == 'POST') {
+            payCalled = true;
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'data': {
+                  'status': 'SUCCESS',
+                  'order': {
+                    'id': 78,
+                    'order_no': 'HD000078',
+                    'status': 'PENDING_CONFIRMATION',
+                    'total_amount': 90000,
+                    'payment_method': 'QR',
+                    'payment_status': 'SUCCESS',
+                  },
+                },
+              }),
+              200,
+              headers: utf8Headers,
+            );
+          }
+          return http.Response(
+            jsonEncode({'success': true, 'data': []}),
+            200,
+            headers: utf8Headers,
+          );
+        }),
+      );
+      final orderProvider = OrderProvider(client: client);
+      final qrOrder = Order.fromJson({
+        'id': 78,
+        'order_no': 'HD000078',
+        'status': 'PENDING_PAYMENT',
+        'total_amount': 90000,
+        'payment_method': 'QR',
+        'payment_status': 'PENDING',
+        'transaction_code': 'QR78_222',
+        'qr_payment_url': 'http://192.168.1.10:8081/pay/qr/QR78_222',
+      });
+
+      bool? paidResult;
+      await tester.pumpWidget(
+        ChangeNotifierProvider.value(
+          value: orderProvider,
+          child: MaterialApp(
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: ElevatedButton(
+                  onPressed: () async {
+                    paidResult = await showQrPaymentDialog(context, order: qrOrder);
+                  },
+                  child: const Text('Open QR'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open QR'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('Xác nhận đã chuyển khoản (Demo)'));
+      await tester.pumpAndSettle();
+
+      expect(payCalled, isTrue);
+      expect(paidResult, isTrue);
+    });
+
+    testWidgets('OrderDetailScreen shows Shopee stepper and report issue (!) on DELIVERED order', (tester) async {
+      var reportedText = '';
+      const utf8Headers = {'content-type': 'application/json; charset=utf-8'};
+      final client = ApiClient(
+        tokenStore: _StaticTokenStore(),
+        httpClient: MockClient((request) async {
+          if (request.url.path.endsWith('/orders/55') && request.method == 'GET') {
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'data': {
+                  'id': 55,
+                  'order_no': 'HD000055',
+                  'status': 'DELIVERED',
+                  'total_amount': 120000,
+                  'payment_method': 'COD',
+                  'payment_status': 'SUCCESS',
+                  'issue_status': 'NONE',
+                  'created_at': '2026-12-16T10:00:00Z',
+                  'items': [],
+                },
+              }),
+              200,
+              headers: utf8Headers,
+            );
+          }
+          if (request.url.path.endsWith('/orders/55/report-issue') &&
+              request.method == 'POST') {
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            reportedText = body['issue_report_text'].toString();
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'data': {
+                  'id': 55,
+                  'order_no': 'HD000055',
+                  'status': 'DELIVERED',
+                  'total_amount': 120000,
+                  'payment_method': 'COD',
+                  'payment_status': 'SUCCESS',
+                  'issue_status': 'OPEN',
+                  'issue_report_text': reportedText,
+                  'issue_reported_at': '2026-12-16T11:00:00Z',
+                  'created_at': '2026-12-16T10:00:00Z',
+                  'items': [],
+                },
+              }),
+              200,
+              headers: utf8Headers,
+            );
+          }
+          return http.Response(
+            jsonEncode({'success': true, 'data': []}),
+            200,
+            headers: utf8Headers,
+          );
+        }),
+      );
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider(create: (_) => CartProvider(client: client)),
+            ChangeNotifierProvider(create: (_) => OrderProvider(client: client)),
+          ],
+          child: const MaterialApp(home: OrderDetailScreen(orderId: 55)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ShopeeOrderStepper), findsOneWidget);
+      expect(find.text('!'), findsAtLeastNWidgets(1));
+
+      await tester.tap(find.text('Báo cáo sự cố'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'Chưa nhận được kiện hàng');
+      await tester.tap(find.text('Gửi báo cáo'));
+      await tester.pumpAndSettle();
+
+      expect(reportedText, 'Chưa nhận được kiện hàng');
+      expect(find.text('Đang chờ Admin kiểm tra sự cố'), findsOneWidget);
+    });
+  });
+
+  group('Default contact profile & per-order recipient info', () {
+    const utf8Headers = {'content-type': 'application/json; charset=utf-8'};
+
+    testWidgets('ProfileScreen Chỉnh sửa updates default contact info via PATCH /auth/me',
+        (tester) async {
+      var profileData = <String, dynamic>{
+        'id': 2,
+        'full_name': 'Nguyễn Văn A',
+        'email': 'a@test.vn',
+        'phone': '0901112222',
+        'address': '12 Lê Lợi',
+        'role': 'USER',
+      };
+      Map<String, dynamic>? sentPatch;
+
+      final client = ApiClient(
+        tokenStore: _StaticTokenStore(),
+        httpClient: MockClient((request) async {
+          if (request.url.path.endsWith('/auth/me') && request.method == 'GET') {
+            return http.Response(
+              jsonEncode({'success': true, 'data': profileData}),
+              200,
+              headers: utf8Headers,
+            );
+          }
+          if (request.url.path.endsWith('/auth/me') &&
+              request.method == 'PATCH') {
+            sentPatch = jsonDecode(request.body) as Map<String, dynamic>;
+            profileData = {
+              ...profileData,
+              'full_name': sentPatch!['full_name'],
+              'phone': sentPatch!['phone'],
+              'address': sentPatch!['address'],
+            };
+            return http.Response(
+              jsonEncode({'success': true, 'data': profileData}),
+              200,
+              headers: utf8Headers,
+            );
+          }
+          return http.Response(
+            jsonEncode({'success': true, 'data': {}}),
+            200,
+            headers: utf8Headers,
+          );
+        }),
+      );
+
+      final storage = _PreloadedStorage(
+        initialUser: UserProfile.fromJson(profileData),
+      );
+      final authProvider = AuthProvider(client: client, storage: storage);
+      await authProvider.bootstrap();
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: authProvider),
+            ChangeNotifierProvider(create: (_) => CartProvider(client: client)),
+            ChangeNotifierProvider(create: (_) => OrderProvider(client: client)),
+            ChangeNotifierProvider(
+                create: (_) => PrescriptionProvider(client: client)),
+          ],
+          child: const MaterialApp(home: ProfileScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Chỉnh sửa'), findsOneWidget);
+      await tester.tap(find.text('Chỉnh sửa'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+          find.byType(TextFormField).at(0), 'Nguyễn Văn Đã Sửa');
+      await tester.enterText(find.byType(TextFormField).at(1), '0987654321');
+      await tester.enterText(
+          find.byType(TextFormField).at(2), '99 Nguyễn Văn Linh');
+
+      await tester.tap(find.text('Lưu'));
+      await tester.pumpAndSettle();
+
+      expect(sentPatch, isNotNull);
+      expect(sentPatch!['full_name'], 'Nguyễn Văn Đã Sửa');
+      expect(sentPatch!['phone'], '0987654321');
+      expect(sentPatch!['address'], '99 Nguyễn Văn Linh');
+      expect(authProvider.user?.fullName, 'Nguyễn Văn Đã Sửa');
+      expect(authProvider.user?.phone, '0987654321');
+      expect(authProvider.user?.address, '99 Nguyễn Văn Linh');
+      expect(find.text('0987654321'), findsOneWidget);
+      expect(find.text('99 Nguyễn Văn Linh'), findsOneWidget);
+    });
+
+    testWidgets(
+        'CartScreen defaults recipient from AuthProvider & Thay đổi sends custom fields without mutating user profile',
+        (tester) async {
+      tester.view.physicalSize = const Size(1440, 1080);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      Map<String, dynamic>? createdOrderPayload;
+      final defaultProfile = <String, dynamic>{
+        'id': 2,
+        'full_name': 'Nguyễn Văn Mặc Định',
+        'email': 'buyer@test.vn',
+        'phone': '0901112222',
+        'address': '10 Lê Lợi',
+        'role': 'USER',
+      };
+
+      final client = ApiClient(
+        tokenStore: _StaticTokenStore(),
+        httpClient: MockClient((request) async {
+          if (request.url.path.endsWith('/auth/me')) {
+            return http.Response(
+              jsonEncode({'success': true, 'data': defaultProfile}),
+              200,
+              headers: utf8Headers,
+            );
+          }
+          if (request.url.path.endsWith('/cart')) {
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'data': {
+                  'items': [
+                    {
+                      'id': 1,
+                      'medicine_id': 10,
+                      'name': 'Paracetamol 500mg',
+                      'quantity': 1,
+                      'price': 30000,
+                      'stock': 20,
+                      'unit': 'Hộp',
+                    },
+                  ],
+                  'total_items': 1,
+                  'total_price': 30000,
+                },
+              }),
+              200,
+              headers: utf8Headers,
+            );
+          }
+          if (request.url.path.contains('/eligibility')) {
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'data': {'can_purchase': true, 'purchase_limit_enabled': false},
+              }),
+              200,
+              headers: utf8Headers,
+            );
+          }
+          if (request.url.path.endsWith('/orders') && request.method == 'POST') {
+            createdOrderPayload =
+                jsonDecode(request.body) as Map<String, dynamic>;
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'data': {
+                  'id': 77,
+                  'order_no': 'HD000077',
+                  'status': 'PENDING_CONFIRMATION',
+                  'total_amount': 30000,
+                  'recipient_name': createdOrderPayload!['recipient_name'],
+                  'recipient_phone': createdOrderPayload!['recipient_phone'],
+                  'shipping_address': createdOrderPayload!['shipping_address'],
+                  'payment_method': createdOrderPayload!['payment_method'],
+                  'created_at': '2026-12-16T10:00:00Z',
+                  'items': [],
+                },
+              }),
+              201,
+              headers: utf8Headers,
+            );
+          }
+          return http.Response(
+            jsonEncode({'success': true, 'data': []}),
+            200,
+            headers: utf8Headers,
+          );
+        }),
+      );
+
+      final storage = _PreloadedStorage(
+        initialUser: UserProfile.fromJson(defaultProfile),
+      );
+      final authProvider = AuthProvider(client: client, storage: storage);
+      await authProvider.bootstrap();
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: authProvider),
+            ChangeNotifierProvider(create: (_) => CartProvider(client: client)),
+            ChangeNotifierProvider(create: (_) => OrderProvider(client: client)),
+            ChangeNotifierProvider(
+                create: (_) => MedicineProvider(client: client)),
+          ],
+          child: MaterialApp(
+            home: const CartScreen(),
+            onGenerateRoute: (_) => MaterialPageRoute(
+              builder: (_) => const Scaffold(body: Text('ORDER_NAVIGATED')),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Thông tin nhận hàng'), findsOneWidget);
+      expect(find.text('Nguyễn Văn Mặc Định'), findsOneWidget);
+      expect(find.text('0901112222'), findsOneWidget);
+      expect(find.text('10 Lê Lợi'), findsOneWidget);
+
+      await tester.tap(find.text('Thay đổi'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+            'Chỉ áp dụng cho đơn hàng này, không thay đổi địa chỉ mặc định của tài khoản'),
+        findsOneWidget,
+      );
+
+      await tester.enterText(find.byType(TextFormField).at(0), 'Trần Nhận Hộ');
+      await tester.enterText(find.byType(TextFormField).at(1), '0988777666');
+      await tester.enterText(
+          find.byType(TextFormField).at(2), '88 Nguyễn Huệ');
+      await tester.tap(find.text('Áp dụng'));
+      await tester.pumpAndSettle();
+
+      // UI shows custom recipient while user's default profile remains intact.
+      expect(find.text('Trần Nhận Hộ'), findsOneWidget);
+      expect(authProvider.user?.fullName, 'Nguyễn Văn Mặc Định');
+      expect(authProvider.user?.address, '10 Lê Lợi');
+
+      await tester.tap(find.text('Đặt hàng & Tạo mã QR'));
+      await tester.pumpAndSettle();
+
+      expect(createdOrderPayload, isNotNull);
+      expect(createdOrderPayload!['recipient_name'], 'Trần Nhận Hộ');
+      expect(createdOrderPayload!['recipient_phone'], '0988777666');
+      expect(createdOrderPayload!['shipping_address'], '88 Nguyễn Huệ');
+    });
+
+    testWidgets(
+        'OrderDetailScreen allows editing recipient on DRAFT orders via PATCH /orders/{id}/recipient',
+        (tester) async {
+      Map<String, dynamic>? sentPatch;
+      var draftOrder = <String, dynamic>{
+        'id': 66,
+        'order_no': 'HD000066',
+        'status': 'DRAFT',
+        'total_amount': 50000,
+        'recipient_name': 'Nguyễn Văn A',
+        'recipient_phone': '0901112222',
+        'shipping_address': '12 Lê Lợi',
+        'issue_status': 'NONE',
+        'created_at': '2026-12-16T10:00:00Z',
+        'items': [],
+      };
+
+      final client = ApiClient(
+        tokenStore: _StaticTokenStore(),
+        httpClient: MockClient((request) async {
+          if (request.url.path.endsWith('/orders/66') &&
+              request.method == 'GET') {
+            return http.Response(
+              jsonEncode({'success': true, 'data': draftOrder}),
+              200,
+              headers: utf8Headers,
+            );
+          }
+          if (request.url.path.endsWith('/orders/66/recipient') &&
+              request.method == 'PATCH') {
+            sentPatch = jsonDecode(request.body) as Map<String, dynamic>;
+            draftOrder = {
+              ...draftOrder,
+              'recipient_name': sentPatch!['recipient_name'],
+              'recipient_phone': sentPatch!['recipient_phone'],
+              'shipping_address': sentPatch!['shipping_address'],
+            };
+            return http.Response(
+              jsonEncode({'success': true, 'data': draftOrder}),
+              200,
+              headers: utf8Headers,
+            );
+          }
+          return http.Response(
+            jsonEncode({'success': true, 'data': []}),
+            200,
+            headers: utf8Headers,
+          );
+        }),
+      );
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider(create: (_) => CartProvider(client: client)),
+            ChangeNotifierProvider(create: (_) => OrderProvider(client: client)),
+          ],
+          child: const MaterialApp(home: OrderDetailScreen(orderId: 66)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Thông tin nhận hàng'), findsOneWidget);
+      expect(find.text('Thay đổi'), findsOneWidget);
+
+      await tester.tap(find.text('Thay đổi'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextFormField).at(0), 'Lê Văn Mới');
+      await tester.enterText(find.byType(TextFormField).at(1), '0977666555');
+      await tester.enterText(
+          find.byType(TextFormField).at(2), '45 Hai Bà Trưng');
+      await tester.tap(find.text('Áp dụng'));
+      await tester.pumpAndSettle();
+
+      expect(sentPatch, isNotNull);
+      expect(sentPatch!['recipient_name'], 'Lê Văn Mới');
+      expect(sentPatch!['recipient_phone'], '0977666555');
+      expect(sentPatch!['shipping_address'], '45 Hai Bà Trưng');
+      expect(find.text('Lê Văn Mới'), findsOneWidget);
+      expect(find.text('0977666555'), findsOneWidget);
+      expect(find.text('45 Hai Bà Trưng'), findsOneWidget);
+    });
+
+    testWidgets(
+        'AdminScreen displays recipient_name, recipient_phone and shipping_address',
+        (tester) async {
+      tester.view.physicalSize = const Size(1440, 1080);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final adminJson = <String, dynamic>{
+        'id': 1,
+        'full_name': 'Quản trị viên',
+        'email': 'admin@test.vn',
+        'role': 'ADMIN',
+      };
+
+      final client = ApiClient(
+        tokenStore: _StaticTokenStore(),
+        httpClient: MockClient((request) async {
+          if (request.url.path.endsWith('/auth/me')) {
+            return http.Response(
+              jsonEncode({'success': true, 'data': adminJson}),
+              200,
+              headers: utf8Headers,
+            );
+          }
+          if (request.url.path.endsWith('/admin/orders')) {
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'data': [
+                  {
+                    'id': 88,
+                    'order_no': 'HD000088',
+                    'status': 'PENDING_CONFIRMATION',
+                    'total_amount': 80000,
+                    'customer_name': 'Tài Khoản Mua',
+                    'recipient_name': 'Phạm Người Nhận',
+                    'recipient_phone': '0933444555',
+                    'shipping_address': '99 Bạch Đằng',
+                    'payment_method': 'COD',
+                    'payment_status': 'PENDING',
+                    'issue_status': 'NONE',
+                    'created_at': '2026-12-16T10:00:00Z',
+                    'items': [],
+                  },
+                ],
+              }),
+              200,
+              headers: utf8Headers,
+            );
+          }
+          if (request.url.path.endsWith('/medicines')) {
+            return http.Response(
+              jsonEncode({'success': true, 'data': [], 'meta': {'total': 0}}),
+              200,
+              headers: utf8Headers,
+            );
+          }
+          return http.Response(
+            jsonEncode({'success': true, 'data': []}),
+            200,
+            headers: utf8Headers,
+          );
+        }),
+      );
+
+      final authProvider = AuthProvider(
+        client: client,
+        storage: _PreloadedStorage(initialUser: UserProfile.fromJson(adminJson)),
+      );
+      await authProvider.bootstrap();
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            Provider<ApiClient>.value(value: client),
+            ChangeNotifierProvider.value(value: authProvider),
+          ],
+          child: const MaterialApp(home: AdminScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(ListTile, 'Đơn hàng'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Người nhận: Phạm Người Nhận'), findsOneWidget);
+      expect(find.text('SĐT nhận hàng: 0933444555'), findsOneWidget);
+      expect(find.text('Địa chỉ giao hàng: 99 Bạch Đằng'), findsOneWidget);
+    });
+  });
 }
 
 /// Dựng provider với 3 dòng mẫu: 1 khớp + đủ hàng, 1 khớp nhưng thiếu hàng,
@@ -519,6 +1271,44 @@ class _FakeStorage implements StorageService {
 
   @override
   Future<void> saveUser(UserProfile user) async {}
+
+  @override
+  Future<void> saveTokens({
+    required String accessToken,
+    required String refreshToken,
+  }) async {}
+
+  @override
+  Future<void> clear() async {}
+}
+
+/// Storage giả cho test: có thể nạp sẵn token & user profile ban đầu.
+class _PreloadedStorage extends _FakeStorage {
+  _PreloadedStorage({this.initialUser});
+
+  UserProfile? initialUser;
+
+  @override
+  Future<String?> getAccessToken() async => 'fake-access-token';
+
+  @override
+  Future<String?> getRefreshToken() async => 'fake-refresh-token';
+
+  @override
+  Future<UserProfile?> getUser() async => initialUser;
+
+  @override
+  Future<void> saveUser(UserProfile user) async {
+    initialUser = user;
+  }
+}
+
+class _StaticTokenStore implements TokenStore {
+  @override
+  Future<String?> getAccessToken() async => 'fake-access-token';
+
+  @override
+  Future<String?> getRefreshToken() async => 'fake-refresh-token';
 
   @override
   Future<void> saveTokens({

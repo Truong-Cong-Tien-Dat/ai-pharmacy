@@ -17,9 +17,10 @@ Future<Response> onRequest(RequestContext context, String id) async {
     throw AppException.badRequest('Id đơn hàng không hợp lệ');
   }
 
-  final body = await Validator.jsonBody(context);
-  final method = Validator.optionalString(body, 'method', max: 32) ?? 'MOCK';
-  if (method != 'MOCK') {
+  final body = await _safeJson(context);
+  final method =
+      (Validator.optionalString(body, 'method', max: 32) ?? 'QR').toUpperCase();
+  if (method != 'QR' && method != 'MOCK') {
     throw AppException.badRequest(
       'Phương thức thanh toán chưa được hỗ trợ',
       code: 'UNSUPPORTED_PAYMENT_METHOD',
@@ -37,4 +38,15 @@ Future<Response> onRequest(RequestContext context, String id) async {
     'order': result.order.toJson(),
     'payment': result.payment.toJson(),
   });
+}
+
+Future<Map<String, dynamic>> _safeJson(RequestContext context) async {
+  try {
+    final raw = await context.request.json();
+    if (raw is Map<String, dynamic>) return raw;
+    if (raw is Map) return Map<String, dynamic>.from(raw);
+  } catch (_) {
+    // Cho phép body rỗng khi gọi xác nhận nhanh.
+  }
+  return <String, dynamic>{};
 }

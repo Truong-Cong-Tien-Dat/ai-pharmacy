@@ -35,11 +35,12 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
     const filters = <(String, String?)>[
       ('Tất cả', null),
-      ('Đơn nháp', Order.statusDraft),
+      ('Nháp', Order.statusDraft),
       ('Chờ thanh toán', Order.statusPendingPayment),
-      ('Đã thanh toán', Order.statusPaid),
-      ('Đang xử lý', Order.statusProcessing),
-      ('Hoàn thành', Order.statusCompleted),
+      ('Chờ xác nhận', Order.statusPendingConfirmation),
+      ('Chờ lấy hàng', Order.statusPreparing),
+      ('Chờ giao hàng', Order.statusShipping),
+      ('Đã giao', Order.statusDelivered),
       ('Đã hủy', Order.statusCancelled),
     ];
     return CustomerShell(
@@ -136,10 +137,37 @@ class _OrderCard extends StatelessWidget {
                       fontWeight: FontWeight.w700,
                     ),
                   ),
+                  if (order.paymentMethod != null) ...[
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppTheme.primaryLight,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        order.paymentMethod!.toUpperCase(),
+                        style: const TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.primaryDark,
+                        ),
+                      ),
+                    ),
+                  ],
                   const Spacer(),
                   _statusBadge(order),
                 ],
               ),
+              if (order.hasOpenIssue || order.hasResolvedIssue) ...[
+                const SizedBox(height: 8),
+                order.hasOpenIssue
+                    ? StatusBadge.error('Đang khiếu nại (!)')
+                    : StatusBadge.success('Đã xử lý sự cố'),
+              ],
               const SizedBox(height: 10),
 
               // Nguồn đơn: AI hay giỏ hàng (mục 14).
@@ -234,10 +262,16 @@ class _OrderCard extends StatelessWidget {
 
   Widget _statusBadge(Order order) => switch (order.status) {
         Order.statusPendingPayment => StatusBadge.pending('Chờ thanh toán'),
-        Order.statusPaid => StatusBadge.success('Đã thanh toán'),
-        Order.statusCompleted => StatusBadge.success('Hoàn tất'),
+        Order.statusPendingConfirmation =>
+          StatusBadge.pending('Chờ xác nhận'),
+        Order.statusPreparing => StatusBadge.pending('Chờ lấy hàng'),
+        Order.statusShipping => StatusBadge(
+          label: 'Chờ giao hàng',
+          color: AppTheme.primary,
+          icon: Icons.local_shipping_outlined,
+        ),
+        Order.statusDelivered => StatusBadge.success('Đã giao'),
         Order.statusCancelled => StatusBadge.error('Đã huỷ'),
-        Order.statusProcessing => StatusBadge.pending('Đang xử lý'),
         Order.statusDraft => StatusBadge.neutral('Nháp'),
         _ => StatusBadge.neutral(order.statusLabel),
       };

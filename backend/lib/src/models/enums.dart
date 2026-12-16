@@ -79,18 +79,40 @@ enum PrescriptionItemStatus {
 enum OrderStatus {
   draft('DRAFT'),
   pendingPayment('PENDING_PAYMENT'),
-  paid('PAID'),
-  processing('PROCESSING'),
-  completed('COMPLETED'),
+  pendingConfirmation('PENDING_CONFIRMATION'),
+  preparing('PREPARING'),
+  shipping('SHIPPING'),
+  delivered('DELIVERED'),
   cancelled('CANCELLED');
 
   const OrderStatus(this.value);
   final String value;
 
   static OrderStatus fromValue(String? value) {
-    return OrderStatus.values.firstWhere(
+    return switch (value) {
+      'PAID' => OrderStatus.pendingConfirmation,
+      'PROCESSING' => OrderStatus.preparing,
+      'COMPLETED' => OrderStatus.delivered,
+      _ => OrderStatus.values.firstWhere(
+        (s) => s.value == value,
+        orElse: () => OrderStatus.draft,
+      ),
+    };
+  }
+}
+
+enum OrderIssueStatus {
+  none('NONE'),
+  open('OPEN'),
+  resolved('RESOLVED');
+
+  const OrderIssueStatus(this.value);
+  final String value;
+
+  static OrderIssueStatus fromValue(String? value) {
+    return OrderIssueStatus.values.firstWhere(
       (s) => s.value == value,
-      orElse: () => OrderStatus.draft,
+      orElse: () => OrderIssueStatus.none,
     );
   }
 }

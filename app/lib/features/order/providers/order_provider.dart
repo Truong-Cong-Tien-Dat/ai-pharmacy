@@ -33,9 +33,10 @@ class OrderProvider extends ChangeNotifier {
   List<Order> get draftOrders => _orders.where((order) => order.isDraft).toList();
 
   List<Order> get paidOrders => _orders
-      .where((order) => order.status == Order.statusPaid ||
-          order.status == Order.statusProcessing ||
-          order.status == Order.statusCompleted)
+      .where((order) => order.status == Order.statusPendingConfirmation ||
+          order.status == Order.statusPreparing ||
+          order.status == Order.statusShipping ||
+          order.status == Order.statusDelivered)
       .toList();
 
   Future<void> load({String? status}) async {
@@ -62,15 +63,25 @@ class OrderProvider extends ChangeNotifier {
     }
   }
 
-  /// Tạo đơn từ giỏ hàng (mục 37).
-  Future<int?> checkout({String? shippingAddress}) async {
+  /// Tạo đơn từ giỏ hàng theo phương thức thanh toán đã chọn (`QR` hoặc `COD`).
+  Future<Order?> checkout({
+    String? recipientName,
+    String? recipientPhone,
+    String? shippingAddress,
+    String paymentMethod = 'QR',
+  }) async {
     final generation = _sessionGeneration;
     try {
-      final order = await _api.createFromCart(shippingAddress: shippingAddress);
+      final order = await _api.createFromCart(
+        recipientName: recipientName,
+        recipientPhone: recipientPhone,
+        shippingAddress: shippingAddress,
+        paymentMethod: paymentMethod,
+      );
       if (generation != _sessionGeneration) return null;
       _error = null;
       await load(status: _statusFilter);
-      return order.id;
+      return order;
     } on ApiException catch (e) {
       _error = e.message;
       notifyListeners();
@@ -78,11 +89,81 @@ class OrderProvider extends ChangeNotifier {
     }
   }
 
-  /// Chuyển draft -> chờ thanh toán (nút "Mua ngay", mục 55).
-  Future<String?> checkoutDraft(int orderId) async {
+  /// Cập nhật thông tin người nhận riêng cho đơn nháp (`DRAFT`).
+  Future<({Order? order, String? error})> updateDraftRecipient(
+    int orderId, {
+    String? recipientName,
+    String? recipientPhone,
+    String? shippingAddress,
+  }) async {
     final generation = _sessionGeneration;
     try {
-      await _api.checkoutDraft(orderId);
+      final order = await _api.updateDraftRecipient(
+        orderId,
+        recipientName: recipientName,
+        recipientPhone: recipientPhone,
+        shippingAddress: shippingAddress,
+      );
+      if (generation != _sessionGeneration) {
+        return (order: null, error: 'Phiên đã kết thúc');
+      }
+      await load(status: _statusFilter);
+      return (order: order, error: null);
+    } on ApiException catch (e) {
+      return (order: null, error: e.message);
+    }
+  }
+
+  /// Chuyển draft/pending -> QR hoặc COD, trả về bản ghi đơn mới nhất.
+  Future<({Order? order, String? error})> checkoutDraftWithResult(
+    int orderId, {
+    String paymentMethod = 'QR',
+    String? recipientName,
+    String? recipientPhone,
+    String? shippingAddress,
+  }) async {
+    final generation = _sessionGeneration;
+    try {
+      final order = await _api.checkoutDraft(
+        orderId,
+        paymentMethod: paymentMethod,
+        recipientName: recipientName,
+        recipientPhone: recipientPhone,
+        shippingAddress: shippingAddress,
+      );
+      if (generation != _sessionGeneration) {
+        return (order: null, error: 'Phiên đã kết thúc');
+      }
+      await load(status: _statusFilter);
+      return (order: order, error: null);
+    } on ApiException catch (e) {
+      return (order: null, error: e.message);
+    }
+  }
+
+  /// Chuyển draft -> chờ thanh toán.
+  Future<String?> checkoutDraft(
+    int orderId, {
+    String paymentMethod = 'QR',
+    String? recipientName,
+    String? recipientPhone,
+    String? shippingAddress,
+  }) async {
+    final res = await checkoutDraftWithResult(
+      orderId,
+      paymentMethod: paymentMethod,
+      recipientName: recipientName,
+      recipientPhone: recipientPhone,
+      shippingAddress: shippingAddress,
+    );
+    return res.error;
+  }
+
+  /// Xác nhận thanh toán QR qua API (dùng cho nút Demo dự phòng).
+  Future<String?> pay(int orderId, {String method = 'QR'}) async {
+    final generation = _sessionGeneration;
+    try {
+      await _api.pay(orderId, method: method);
       if (generation != _sessionGeneration) return 'Phiên đã kết thúc';
       await load(status: _statusFilter);
       return null;
@@ -91,18 +172,24 @@ class OrderProvider extends ChangeNotifier {
     }
   }
 
-  /// Thanh toán giả lập (mục 38).
-  ///
-  /// Trả về null nếu thành công, ngược lại trả thông báo lỗi.
-  Future<String?> pay(int orderId) async {
+  /// Báo cáo sự cố khi đơn đã ở trạng thái DELIVERED.
+  Future<({Order? order, String? error})> reportIssue(
+    int orderId, {
+    required String issueReportText,
+  }) async {
     final generation = _sessionGeneration;
     try {
-      await _api.pay(orderId);
-      if (generation != _sessionGeneration) return 'Phiên đã kết thúc';
+      final updated = await _api.reportIssue(
+        orderId,
+        issueReportText: issueReportText,
+      );
+      if (generation != _sessionGeneration) {
+        return (order: null, error: 'Phiên đã kết thúc');
+      }
       await load(status: _statusFilter);
-      return null;
+      return (order: updated, error: null);
     } on ApiException catch (e) {
-      return e.message;
+      return (order: null, error: e.message);
     }
   }
 

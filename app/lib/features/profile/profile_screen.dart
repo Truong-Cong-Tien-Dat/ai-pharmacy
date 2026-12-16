@@ -9,6 +9,7 @@ import '../cart/providers/cart_provider.dart';
 import '../order/providers/order_provider.dart';
 import '../prescription/providers/prescription_provider.dart';
 import '../../core/theme/app_theme.dart';
+import '../../shared/models/models.dart';
 import '../../shared/widgets/common_widgets.dart';
 import '../../shared/widgets/customer_shell.dart';
 
@@ -91,30 +92,59 @@ class ProfileScreen extends StatelessWidget {
           ),
 
           const SizedBox(height: 20),
-          const Text(
-            'THÔNG TIN LIÊN HỆ',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: AppTheme.textSecondary,
-              letterSpacing: 0.5,
-            ),
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'THÔNG TIN LIÊN HỆ',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.textSecondary,
+                    letterSpacing: 0.5,
+                  ),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: () => _openEditProfile(context, user),
+                icon: const Icon(Icons.edit_outlined, size: 16),
+                label: const Text('Chỉnh sửa'),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 6),
 
           Card(
             child: Column(
               children: [
                 _InfoRow(
+                  icon: Icons.person_outline,
+                  label: 'Họ và tên',
+                  value: user.fullName,
+                ),
+                const Divider(height: 1),
+                _InfoRow(
                   icon: Icons.phone_outlined,
                   label: 'Số điện thoại',
-                  value: user.phone ?? 'Chưa cập nhật',
+                  value: (user.phone != null && user.phone!.trim().isNotEmpty)
+                      ? user.phone!
+                      : 'Chưa cập nhật',
                 ),
                 const Divider(height: 1),
                 _InfoRow(
                   icon: Icons.location_on_outlined,
                   label: 'Địa chỉ',
-                  value: user.address ?? 'Chưa cập nhật',
+                  value: (user.address != null &&
+                          user.address!.trim().isNotEmpty)
+                      ? user.address!
+                      : 'Chưa cập nhật',
                 ),
               ],
             ),
@@ -298,6 +328,180 @@ class _ActionRow extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+Future<void> _openEditProfile(BuildContext context, UserProfile user) async {
+  final saved = await showDialog<bool>(
+    context: context,
+    builder: (_) => _EditProfileDialog(user: user),
+  );
+  if (saved == true && context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Đã cập nhật thông tin liên hệ mặc định'),
+        backgroundColor: AppTheme.secondary,
+      ),
+    );
+  }
+}
+
+class _EditProfileDialog extends StatefulWidget {
+  const _EditProfileDialog({required this.user});
+
+  final UserProfile user;
+
+  @override
+  State<_EditProfileDialog> createState() => _EditProfileDialogState();
+}
+
+class _EditProfileDialogState extends State<_EditProfileDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _nameController;
+  late final TextEditingController _phoneController;
+  late final TextEditingController _addressController;
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameController = TextEditingController(text: widget.user.fullName);
+    _phoneController = TextEditingController(text: widget.user.phone ?? '');
+    _addressController = TextEditingController(text: widget.user.address ?? '');
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _phoneController.dispose();
+    _addressController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+
+    final err = await context.read<AuthProvider>().updateProfile(
+          fullName: _nameController.text.trim(),
+          phone: _phoneController.text.trim(),
+          address: _addressController.text.trim(),
+        );
+    if (!mounted) return;
+    if (err != null) {
+      setState(() {
+        _saving = false;
+        _error = err;
+      });
+      return;
+    }
+    Navigator.of(context).pop(true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Chỉnh sửa thông tin liên hệ'),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: SingleChildScrollView(
+          child: Form(
+            key: _formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextFormField(
+                  controller: _nameController,
+                  decoration: const InputDecoration(
+                    labelText: 'Họ và tên *',
+                    hintText: 'Nhập họ và tên đầy đủ',
+                    prefixIcon: Icon(Icons.person_outline),
+                  ),
+                  validator: (value) {
+                    final v = value?.trim() ?? '';
+                    if (v.length < 2) {
+                      return 'Vui lòng nhập họ và tên (tối thiểu 2 ký tự)';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _phoneController,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(
+                    labelText: 'Số điện thoại',
+                    hintText: 'Ví dụ: 0901234567',
+                    prefixIcon: Icon(Icons.phone_outlined),
+                  ),
+                  validator: (value) {
+                    final v = value?.trim() ?? '';
+                    if (v.isEmpty) return null;
+                    if (!RegExp(r'^[0-9+\-\s()]{8,20}$').hasMatch(v)) {
+                      return 'Số điện thoại không hợp lệ (8-20 chữ số)';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _addressController,
+                  maxLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: 'Địa chỉ mặc định',
+                    hintText: 'Số nhà, đường, phường/xã, quận/huyện, tỉnh/thành',
+                    prefixIcon: Icon(Icons.location_on_outlined),
+                  ),
+                ),
+                if (_error != null) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppTheme.error.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      _error!,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.error,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.of(context).pop(false),
+          child: const Text('Huỷ'),
+        ),
+        ElevatedButton.icon(
+          onPressed: _saving ? null : _submit,
+          icon: _saving
+              ? const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                )
+              : const Icon(Icons.save_outlined, size: 16),
+          label: const Text('Lưu'),
+        ),
+      ],
     );
   }
 }

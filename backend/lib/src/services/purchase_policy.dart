@@ -29,16 +29,22 @@ class PurchasePolicy {
     if (enabled && max != null && days != null && max > 0 && days > 0) {
       final history = await db.query(
         '''SELECT oi.quantity, oi.unit_snapshot,
-                  DATE_FORMAT(DATE_ADD(p.created_at, INTERVAL ? DAY),
-                    '%Y-%m-%dT%H:%i:%s') AS expires_local_at,
+                  DATE_FORMAT(
+                    DATE_ADD(COALESCE(p.created_at, o.created_at), INTERVAL ? DAY),
+                    '%Y-%m-%dT%H:%i:%s'
+                  ) AS expires_local_at,
                   TIMESTAMPDIFF(MINUTE, UTC_TIMESTAMP(), NOW()) AS utc_offset_minutes
            FROM order_items oi
            JOIN orders o ON o.id = oi.order_id
-           JOIN payments p ON p.order_id = o.id AND p.status = 'SUCCESS'
+           LEFT JOIN payments p ON p.id = (
+             SELECT p2.id FROM payments p2
+             WHERE p2.order_id = o.id AND p2.status = 'SUCCESS'
+             ORDER BY p2.id DESC LIMIT 1
+           )
            WHERE o.user_id = ? AND oi.medicine_id = ?
-             AND p.created_at > DATE_SUB(NOW(), INTERVAL ? DAY)
-             AND o.status IN ('PAID','PROCESSING','COMPLETED')
-           ORDER BY p.created_at, p.id''',
+             AND COALESCE(p.created_at, o.created_at) > DATE_SUB(NOW(), INTERVAL ? DAY)
+             AND o.status IN ('PENDING_CONFIRMATION','PREPARING','SHIPPING','DELIVERED')
+           ORDER BY COALESCE(p.created_at, o.created_at), o.id''',
         [days, userId, medicineId, days],
       );
       for (final row in history.rowMaps) {
@@ -142,10 +148,14 @@ class PurchasePolicy {
                AS unit_mismatches
       FROM order_items oi
       JOIN orders o ON o.id = oi.order_id
-      JOIN payments p ON p.order_id = o.id AND p.status = 'SUCCESS'
+      LEFT JOIN payments p ON p.id = (
+        SELECT p2.id FROM payments p2
+        WHERE p2.order_id = o.id AND p2.status = 'SUCCESS'
+        ORDER BY p2.id DESC LIMIT 1
+      )
       WHERE o.user_id = ? AND oi.medicine_id = ?
-        AND p.created_at > DATE_SUB(NOW(), INTERVAL ? DAY)
-        AND o.status IN ('PAID','PROCESSING','COMPLETED')
+        AND COALESCE(p.created_at, o.created_at) > DATE_SUB(NOW(), INTERVAL ? DAY)
+        AND o.status IN ('PENDING_CONFIRMATION','PREPARING','SHIPPING','DELIVERED')
     ''',
       [row['unit'], userId, medicineId, days],
     );

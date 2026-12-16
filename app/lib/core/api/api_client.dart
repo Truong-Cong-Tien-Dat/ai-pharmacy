@@ -125,6 +125,18 @@ class ApiClient {
         authenticated: authenticated,
       );
 
+  Future<Map<String, dynamic>> patch(
+    String path, {
+    Object? body,
+    bool authenticated = false,
+  }) =>
+      _send(
+        'PATCH',
+        path,
+        body: body,
+        authenticated: authenticated,
+      );
+
   Future<Map<String, dynamic>> delete(
     String path, {
     bool authenticated = false,
@@ -306,6 +318,7 @@ class ApiClient {
       'GET' => _http.get(uri, headers: headers),
       'POST' => _http.post(uri, headers: headers, body: encoded),
       'PUT' => _http.put(uri, headers: headers, body: encoded),
+      'PATCH' => _http.patch(uri, headers: headers, body: encoded),
       'DELETE' => _http.delete(uri, headers: headers, body: encoded),
       _ => throw ArgumentError('HTTP method không hỗ trợ: $method'),
     };

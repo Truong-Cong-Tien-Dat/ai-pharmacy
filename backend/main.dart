@@ -36,10 +36,12 @@ Future<HttpServer> run(
   AppConfig.instance.validate();
   setupLogging();
 
-  // `serve` nhận tham số theo vị trí: handler, address, port.
+  // Luôn lắng nghe trên 0.0.0.0 (tất cả IPv4 interfaces) hoặc dual-stack anyIPv6
+  // để thiết bị di động cùng mạng LAN truy cập được API & trang quét QR.
+  final bindAddress = address.isLoopback ? InternetAddress.anyIPv4 : address;
   return serve(
     middleware(handler),
-    address,
+    bindAddress,
     port,
   );
 }

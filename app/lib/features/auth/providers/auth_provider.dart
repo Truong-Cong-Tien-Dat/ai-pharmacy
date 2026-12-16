@@ -130,6 +130,32 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  Future<String?> updateProfile({
+    required String fullName,
+    String? phone,
+    String? address,
+  }) async {
+    _isBusy = true;
+    _error = null;
+    notifyListeners();
+    try {
+      final updated = await _authApi.updateProfile(
+        fullName: fullName.trim(),
+        phone: phone?.trim(),
+        address: address?.trim(),
+      );
+      _user = updated;
+      await _storage.saveUser(updated);
+      return null;
+    } on ApiException catch (e) {
+      _error = e.message;
+      return e.message;
+    } finally {
+      _isBusy = false;
+      notifyListeners();
+    }
+  }
+
   Future<void> logout() async {
     final refreshToken = await _storage.getRefreshToken();
     await _authApi.logout(refreshToken);
