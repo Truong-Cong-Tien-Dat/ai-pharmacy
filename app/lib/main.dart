@@ -27,6 +27,7 @@ import 'features/prescription/screens/prescription_history_screen.dart';
 import 'features/prescription/screens/review_screen.dart';
 import 'features/prescription/screens/scan_screen.dart';
 import 'features/profile/profile_screen.dart';
+import 'shared/widgets/common_widgets.dart';
 
 
 Future<void> main() async {
@@ -188,7 +189,9 @@ class _ProtectedRouteState extends State<_ProtectedRoute> {
 
 Route<dynamic> _notFoundRoute() => MaterialPageRoute(
       builder: (_) => const Scaffold(
-        body: Center(child: Text('Không tìm thấy trang')),
+        body: MedicalPageBackground(
+          child: Center(child: Text('Không tìm thấy trang')),
+        ),
       ),
     );
 
@@ -238,44 +241,50 @@ class _RoleAccessScreen extends StatelessWidget {
     final auth = context.watch<AuthProvider>();
     return Scaffold(
       appBar: AppBar(title: const Text('Quyền truy cập')),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 440),
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.lock_outline, size: 48, color: AppTheme.primary),
-                const SizedBox(height: 16),
-                Text('Không có quyền truy cập',
-                    style: Theme.of(context).textTheme.headlineSmall),
-                const SizedBox(height: 8),
-                Text(
-                  requestedAdmin
-                      ? 'Tài khoản khách hàng không có quyền quản trị.'
-                      : auth.user?.isAdmin == true
-                          ? 'Tài khoản quản trị không thực hiện mua hàng.'
-                          : 'Tài khoản dược sĩ cũ không tham gia quy trình mua hàng mới.',
-                  textAlign: TextAlign.center,
+      body: MedicalPageBackground(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Container(
+                padding: const EdgeInsets.all(28),
+                decoration: AppTheme.softCardDecoration(radius: AppTheme.radiusLg),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.lock_outline, size: 48, color: AppTheme.primary),
+                    const SizedBox(height: 16),
+                    Text('Không có quyền truy cập',
+                        style: Theme.of(context).textTheme.headlineSmall),
+                    const SizedBox(height: 8),
+                    Text(
+                      requestedAdmin
+                          ? 'Tài khoản khách hàng không có quyền quản trị.'
+                          : auth.user?.isAdmin == true
+                              ? 'Tài khoản quản trị không thực hiện mua hàng.'
+                              : 'Tài khoản dược sĩ cũ không tham gia quy trình mua hàng mới.',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 24),
+                    if (auth.user?.isAdmin == true)
+                      FilledButton(
+                        onPressed: () => Navigator.pushNamed(context, '/admin'),
+                        child: const Text('Mở trang quản trị'),
+                      )
+                    else if (auth.user?.role == 'USER')
+                      FilledButton(
+                        onPressed: () => Navigator.pushReplacementNamed(context, '/'),
+                        child: const Text('Về trang chủ'),
+                      )
+                    else
+                      OutlinedButton(
+                        onPressed: auth.logout,
+                        child: const Text('Đăng xuất'),
+                      ),
+                  ],
                 ),
-                const SizedBox(height: 24),
-                if (auth.user?.isAdmin == true)
-                  FilledButton(
-                    onPressed: () => Navigator.pushNamed(context, '/admin'),
-                    child: const Text('Mở trang quản trị'),
-                  )
-                else if (auth.user?.role == 'USER')
-                  FilledButton(
-                    onPressed: () => Navigator.pushReplacementNamed(context, '/'),
-                    child: const Text('Về trang chủ'),
-                  )
-                else
-                  OutlinedButton(
-                    onPressed: auth.logout,
-                    child: const Text('Đăng xuất'),
-                  ),
-              ],
+              ),
             ),
           ),
         ),

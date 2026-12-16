@@ -88,19 +88,22 @@ class _PaymentOptionTile extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(16),
       child: Container(
         padding: EdgeInsets.symmetric(
-          horizontal: 12,
-          vertical: compact ? 8 : 11,
+          horizontal: 14,
+          vertical: compact ? 10 : 12,
         ),
         decoration: BoxDecoration(
           color: selected ? AppTheme.primaryLight : Colors.white,
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(16),
           border: Border.all(
-            color: selected ? AppTheme.primary : AppTheme.border,
-            width: selected ? 1.5 : 1,
+            color: selected
+                ? AppTheme.primary
+                : AppTheme.border.withValues(alpha: 0.9),
+            width: selected ? 1.5 : 0.9,
           ),
+          boxShadow: selected ? null : AppTheme.softShadow,
         ),
         child: Row(
           children: [
@@ -135,7 +138,7 @@ class _PaymentOptionTile extends StatelessWidget {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      fontSize: 11,
+                      fontSize: 13,
                       color: AppTheme.textSecondary,
                     ),
                   ),
@@ -242,11 +245,11 @@ class _QrPaymentDialogState extends State<_QrPaymentDialog> {
     final txCode = widget.order.transactionCode ?? '';
 
     return Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 420),
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(18),
+          padding: const EdgeInsets.all(20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -279,7 +282,7 @@ class _QrPaymentDialogState extends State<_QrPaymentDialog> {
                         Text(
                           'Đơn ${widget.order.orderNo}',
                           style: const TextStyle(
-                            fontSize: 12,
+                            fontSize: 13,
                             color: AppTheme.textSecondary,
                           ),
                         ),
@@ -306,7 +309,7 @@ class _QrPaymentDialogState extends State<_QrPaymentDialog> {
                     const Text(
                       'Số tiền cần thanh toán',
                       style: TextStyle(
-                        fontSize: 11,
+                        fontSize: 13,
                         color: AppTheme.textSecondary,
                       ),
                     ),
@@ -324,12 +327,8 @@ class _QrPaymentDialogState extends State<_QrPaymentDialog> {
               ),
               const SizedBox(height: 12),
               Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: AppTheme.border),
-                ),
+                padding: const EdgeInsets.all(12),
+                decoration: AppTheme.softCardDecoration(radius: 18),
                 child: qrUrl != null && qrUrl.isNotEmpty
                     ? QrImageView(
                         data: qrUrl,
@@ -352,7 +351,7 @@ class _QrPaymentDialogState extends State<_QrPaymentDialog> {
                 Text(
                   'Mã giao dịch: $txCode',
                   style: const TextStyle(
-                    fontSize: 12,
+                    fontSize: 13,
                     fontWeight: FontWeight.w600,
                     color: AppTheme.textSecondary,
                   ),
@@ -460,11 +459,7 @@ class ShopeeOrderStepper extends StatelessWidget {
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppTheme.border),
-      ),
+      decoration: AppTheme.softCardDecoration(radius: AppTheme.radiusMd),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -531,10 +526,10 @@ class ShopeeOrderStepper extends StatelessWidget {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 11,
+                      fontSize: 12.5,
                       fontWeight: activeStep == i
                           ? FontWeight.w700
-                          : FontWeight.w500,
+                          : FontWeight.w600,
                       color: activeStep >= i
                           ? AppTheme.textPrimary
                           : AppTheme.textSecondary,
@@ -585,15 +580,11 @@ class RecipientInfoCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = compact ? 10.0 : 14.0;
+    final p = compact ? 12.0 : 16.0;
     return Container(
       width: double.infinity,
       padding: EdgeInsets.all(p),
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppTheme.border),
-      ),
+      decoration: AppTheme.softCardDecoration(radius: AppTheme.radiusMd),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,

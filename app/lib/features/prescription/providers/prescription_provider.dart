@@ -27,12 +27,15 @@ enum ScanStage {
 
 class PrescriptionProvider extends ChangeNotifier {
   PrescriptionProvider({required ApiClient client})
-    : _api = PrescriptionApi(client);
+    : _client = client,
+      _api = PrescriptionApi(client);
 
+  final ApiClient _client;
   final PrescriptionApi _api;
 
   ScanStage _stage = ScanStage.idle;
   Prescription? _prescription;
+  Uint8List? _lastUploadedBytes;
 
   /// Người dùng đã chỉnh sửa trên màn hình xác nhận.
   /// Giữ riêng để không mất thay đổi khi reload từ server.
@@ -45,6 +48,7 @@ class PrescriptionProvider extends ChangeNotifier {
 
   ScanStage get stage => _stage;
   Prescription? get prescription => _prescription;
+  Uint8List? get lastUploadedBytes => _lastUploadedBytes;
   String? get error => _error;
   bool get isBusy => _stage == ScanStage.uploading;
   bool get isConfirming => _isConfirming;
@@ -102,6 +106,7 @@ class PrescriptionProvider extends ChangeNotifier {
     final generation = _sessionGeneration;
     _stage = ScanStage.uploading;
     _error = null;
+    _lastUploadedBytes = bytes;
     _edits.clear();
     notifyListeners();
 
@@ -137,6 +142,7 @@ class PrescriptionProvider extends ChangeNotifier {
     final generation = _sessionGeneration;
     _stage = ScanStage.uploading;
     _error = null;
+    _lastUploadedBytes = null;
     _edits.clear();
     notifyListeners();
 
@@ -161,11 +167,23 @@ class PrescriptionProvider extends ChangeNotifier {
     _sessionGeneration++;
     _stage = ScanStage.idle;
     _prescription = null;
+    _lastUploadedBytes = null;
     _error = null;
     _edits.clear();
     _isConfirming = false;
     _isCreatingOrder = false;
     notifyListeners();
+  }
+
+  /// Header Bearer phục vụ hiển thị ảnh đơn thuốc gốc khi xem lại lịch sử.
+  Future<Map<String, String>?> previewImageHeaders() async {
+    try {
+      final token = await _client.getAccessToken();
+      if (token == null || token.isEmpty) return null;
+      return {'Authorization': 'Bearer $token'};
+    } catch (_) {
+      return null;
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -191,22 +209,31 @@ class PrescriptionProvider extends ChangeNotifier {
   /// Người dùng chọn sản phẩm tương tự cho dòng chưa khớp được.
   void selectSuggestion(int itemId, MedicineSuggestion suggestion) {
     final current = reviewItems.firstWhere((item) => item.id == itemId);
+    final convertedQuantity =
+        suggestion.unitMismatch && suggestion.suggestedConvertedQuantity != null
+            ? suggestion.suggestedConvertedQuantity!.clamp(1, 999)
+            : (current.confirmedQuantity ?? current.detectedQuantity);
+    final targetStock = suggestion.stock;
+    final effectiveQty = convertedQuantity ?? current.detectedQuantity ?? 0;
+    final conversionNotice = _buildConversionNotice(
+      current,
+      suggestion,
+      convertedQuantity,
+    );
 
     _edits[itemId] = PrescriptionItem(
       id: current.id,
       detectedName: current.detectedName,
       detectedQuantity: current.detectedQuantity,
-      confirmedQuantity: current.confirmedQuantity ?? current.detectedQuantity,
+      confirmedQuantity: convertedQuantity,
       status: 'PARTIAL_MATCH',
       medicineId: suggestion.medicineId,
       medicineName: suggestion.name,
       price: suggestion.price,
-      stock: suggestion.stock,
-      unit: current.unit,
+      stock: targetStock,
+      unit: suggestion.unit ?? current.unit,
       matchScore: suggestion.matchScore,
-      exceedsStock:
-          current.effectiveQuantity > 0 &&
-          current.effectiveQuantity > suggestion.stock,
+      exceedsStock: effectiveQty > 0 && effectiveQty > targetStock,
       suggestions: current.suggestions,
       rawText: current.rawText,
       detectedStrength: current.detectedStrength,
@@ -214,9 +241,53 @@ class PrescriptionProvider extends ChangeNotifier {
       warnings: current.warnings,
       saleClassification: suggestion.saleClassification,
       onlineSaleAllowed: suggestion.onlineSaleAllowed,
+      unitMismatch: suggestion.unitMismatch,
+      unitWarning: suggestion.unitWarning,
+      suggestionNotice: current.suggestionNotice,
+      packagingSpec: suggestion.packagingSpec ?? current.packagingSpec,
+      unitsPerPack: suggestion.unitsPerPack ?? current.unitsPerPack,
+      blistersPerPack: suggestion.blistersPerPack ?? current.blistersPerPack,
+      suggestedConvertedQuantity: suggestion.suggestedConvertedQuantity,
+      conversionNotice: conversionNotice,
     );
 
     notifyListeners();
+  }
+
+  String? _buildConversionNotice(
+    PrescriptionItem current,
+    MedicineSuggestion suggestion,
+    int? convertedQuantity,
+  ) {
+    if (!suggestion.unitMismatch || convertedQuantity == null) return null;
+    final detectedQty = current.detectedQuantity;
+    if (detectedQty == null || detectedQty <= 0) return null;
+
+    final detectedUnit = (current.detectedUnit ?? '').trim();
+    final targetUnit = (suggestion.unit ?? current.unit ?? 'Hộp').trim();
+    final spec = (suggestion.packagingSpec ?? '').trim();
+    final specPart = spec.isNotEmpty ? ' ($spec)' : '';
+    final lowerUnit = detectedUnit.toLowerCase();
+
+    if ((lowerUnit == 'viên' ||
+            lowerUnit == 'vien' ||
+            lowerUnit == 'gói' ||
+            lowerUnit == 'goi') &&
+        (suggestion.unitsPerPack ?? 0) > 0) {
+      final smallLabel =
+          (lowerUnit == 'gói' || lowerUnit == 'goi') ? 'gói' : 'viên';
+      return 'Đã quy đổi tự động: $detectedQty $detectedUnit ÷ '
+          '${suggestion.unitsPerPack} $smallLabel/$targetUnit$specPart → '
+          'Đề xuất $convertedQuantity $targetUnit';
+    }
+    if ((lowerUnit == 'vỉ' || lowerUnit == 'vi') &&
+        (suggestion.blistersPerPack ?? 0) > 0) {
+      return 'Đã quy đổi tự động: $detectedQty $detectedUnit ÷ '
+          '${suggestion.blistersPerPack} vỉ/$targetUnit$specPart → '
+          'Đề xuất $convertedQuantity $targetUnit';
+    }
+    return 'Đã quy đổi tự động: $detectedQty $detectedUnit$specPart → '
+        'Đề xuất $convertedQuantity $targetUnit (vui lòng kiểm tra lại)';
   }
 
   // -------------------------------------------------------------------------
@@ -310,8 +381,12 @@ class PrescriptionProvider extends ChangeNotifier {
 
   /// Nạp sẵn kết quả scan mà không gọi mạng — chỉ dùng cho unit test.
   @visibleForTesting
-  void seedPrescriptionForTest(Prescription prescription) {
+  void seedPrescriptionForTest(
+    Prescription prescription, {
+    Uint8List? previewBytes,
+  }) {
     _prescription = prescription;
+    _lastUploadedBytes = previewBytes;
     _stage = ScanStage.reviewing;
     _edits.clear();
     notifyListeners();

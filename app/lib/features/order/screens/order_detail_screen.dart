@@ -323,6 +323,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                       style: OutlinedButton.styleFrom(
                         foregroundColor: AppTheme.error,
                         side: const BorderSide(color: AppTheme.error),
+                        shape: const StadiumBorder(),
                       ),
                       icon: Container(
                         width: 20,
@@ -356,27 +357,45 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             // --- Trạng thái ---
             Container(
               padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: order.isCancelled
-                    ? AppTheme.error.withValues(alpha: 0.08)
+              decoration: AppTheme.softCardDecoration(
+                radius: AppTheme.radiusMd,
+                borderColor: order.isCancelled
+                    ? AppTheme.error.withValues(alpha: 0.32)
                     : order.canPay
-                        ? AppTheme.warning.withValues(alpha: 0.08)
-                        : AppTheme.primaryLight,
-                borderRadius: BorderRadius.circular(12),
+                        ? AppTheme.warning.withValues(alpha: 0.35)
+                        : order.isDelivered
+                            ? AppTheme.success.withValues(alpha: 0.32)
+                            : AppTheme.cardBorder,
               ),
               child: Row(
                 children: [
-                  Icon(
-                    order.isCancelled
-                        ? Icons.cancel_outlined
-                        : order.canPay
-                            ? Icons.pending_actions_rounded
-                            : Icons.check_circle,
-                    color: order.isCancelled
-                        ? AppTheme.error
-                        : order.canPay
-                            ? AppTheme.warning
-                            : AppTheme.primaryDark,
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: order.isCancelled
+                          ? AppTheme.error.withValues(alpha: 0.12)
+                          : order.canPay
+                              ? AppTheme.warning.withValues(alpha: 0.12)
+                              : order.isDelivered
+                                  ? AppTheme.success.withValues(alpha: 0.12)
+                                  : AppTheme.primaryLight,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(
+                      order.isCancelled
+                          ? Icons.cancel_outlined
+                          : order.canPay
+                              ? Icons.pending_actions_rounded
+                              : Icons.check_circle,
+                      color: order.isCancelled
+                          ? AppTheme.error
+                          : order.canPay
+                              ? AppTheme.warning
+                              : order.isDelivered
+                                  ? AppTheme.success
+                                  : AppTheme.primaryDark,
+                    ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -392,13 +411,15 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                                 ? AppTheme.error
                                 : order.canPay
                                     ? AppTheme.warning
-                                    : AppTheme.primaryDark,
+                                    : order.isDelivered
+                                        ? AppTheme.success
+                                        : AppTheme.primaryDark,
                           ),
                         ),
                         Text(
                           formatDateTime(order.createdAt),
                           style: const TextStyle(
-                            fontSize: 12,
+                            fontSize: 13.5,
                             color: AppTheme.textSecondary,
                           ),
                         ),
@@ -560,7 +581,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             const Text(
               'SẢN PHẨM',
               style: TextStyle(
-                fontSize: 12,
+                fontSize: 13.5,
                 fontWeight: FontWeight.w700,
                 color: AppTheme.textSecondary,
                 letterSpacing: 0.5,
@@ -569,15 +590,27 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             const SizedBox(height: 10),
 
             if (order.items.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 20),
-                child: Text(
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: AppTheme.softCardDecoration(radius: AppTheme.radiusMd),
+                child: const Text(
                   'Không có thông tin sản phẩm',
                   style: TextStyle(color: AppTheme.textSecondary),
                 ),
               )
             else
-              ...order.items.map((item) => _OrderItemRow(item: item)),
+              Container(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 2),
+                decoration: AppTheme.softCardDecoration(radius: AppTheme.radiusMd),
+                child: Column(
+                  children: order.items
+                      .map((item) => OrderItemProductRow(
+                            item: item,
+                            bottomPadding: 14,
+                          ))
+                      .toList(),
+                ),
+              ),
 
             // --- Thông tin nhận hàng ---
             if (!order.isDraft) ...[
@@ -599,10 +632,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             const SizedBox(height: 20),
             Container(
               padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: AppTheme.surface,
-                borderRadius: BorderRadius.circular(12),
-              ),
+              decoration: AppTheme.softCardDecoration(radius: AppTheme.radiusMd),
               child: Row(
                 children: [
                   const Text(
@@ -650,12 +680,8 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                 order.paymentStatus != null) ...[
               const SizedBox(height: 14),
               Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: AppTheme.border),
-                ),
+                padding: const EdgeInsets.all(14),
+                decoration: AppTheme.softCardDecoration(radius: AppTheme.radiusMd),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -663,7 +689,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                       Text(
                         'Hình thức: ${order.paymentMethodLabel}',
                         style: const TextStyle(
-                          fontSize: 13,
+                          fontSize: 14,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -672,7 +698,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                       Text(
                         'Trạng thái thanh toán: ${order.paymentStatusLabel}',
                         style: const TextStyle(
-                          fontSize: 12,
+                          fontSize: 13.5,
                           color: AppTheme.textSecondary,
                         ),
                       ),
@@ -682,7 +708,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                       Text(
                         'Mã giao dịch: ${order.transactionCode}',
                         style: const TextStyle(
-                          fontSize: 12,
+                          fontSize: 13.5,
                           color: AppTheme.textSecondary,
                         ),
                       ),
@@ -710,9 +736,18 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
 
     return Container(
       padding: const EdgeInsets.all(16),
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: Colors.white,
-        border: Border(top: BorderSide(color: AppTheme.border)),
+        border: Border(
+          top: BorderSide(color: AppTheme.border.withValues(alpha: 0.85)),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: AppTheme.textPrimary.withValues(alpha: 0.05),
+            blurRadius: 16,
+            offset: const Offset(0, -4),
+          ),
+        ],
       ),
       child: SafeArea(
         top: false,
@@ -729,6 +764,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                       style: OutlinedButton.styleFrom(
                         foregroundColor: AppTheme.error,
                         side: const BorderSide(color: AppTheme.error),
+                        shape: const StadiumBorder(),
                       ),
                       child: const Text('Huỷ đơn'),
                     ),
@@ -740,6 +776,9 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                     flex: 2,
                     child: FilledButton(
                       onPressed: _isPaying ? null : _handlePaymentAction,
+                      style: FilledButton.styleFrom(
+                        shape: const StadiumBorder(),
+                      ),
                       child: _isPaying
                           ? const SizedBox(
                               width: 20,
@@ -756,65 +795,6 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _OrderItemRow extends StatelessWidget {
-  const _OrderItemRow({required this.item});
-
-  final OrderItem item;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: AppTheme.primaryLight,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: const Icon(
-              Icons.medication_rounded,
-              size: 20,
-              color: AppTheme.primary,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  item.medicineName,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                    height: 1.3,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '${item.quantity} x ${formatPrice(item.unitPrice)}',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: AppTheme.textSecondary,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Text(
-            formatPrice(item.totalPrice),
-            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-          ),
-        ],
       ),
     );
   }

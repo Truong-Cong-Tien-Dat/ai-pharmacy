@@ -2,15 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/theme/app_theme.dart';
-import '../../../core/utils/formatters.dart';
 import '../../../shared/models/models.dart';
 import '../../../shared/widgets/common_widgets.dart';
 import '../../../shared/widgets/customer_shell.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../cart/providers/cart_provider.dart';
 import '../../medicine/providers/medicine_provider.dart';
+import '../../../core/utils/formatters.dart';
 
-/// Customer storefront. Catalog and categories come only from the API.
+/// Customer storefront — Modern Soft Medical Blue E-Commerce.
+/// Catalog and categories come only from the API.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, this.initialSection = 0});
 
@@ -61,7 +62,9 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
     final desktop = width >= AppTheme.desktopBreakpoint;
+    final compact = width < AppTheme.mobileBreakpoint;
     final catalog = context.watch<MedicineProvider>();
+
     return CustomerShell(
       activeTab: _section == 0 ? CustomerTab.home : CustomerTab.catalog,
       title: _section == 0 ? 'Trang chủ' : 'Danh mục',
@@ -76,106 +79,92 @@ class _HomeScreenState extends State<HomeScreen> {
                     maxWidth: AppTheme.contentWidth,
                   ),
                   child: Padding(
-                    padding: AppTheme.pagePadding(context)
-                        .copyWith(top: desktop ? 38 : 24, bottom: 28),
+                    padding: AppTheme.pagePadding(context).copyWith(
+                      top: desktop ? 28 : 18,
+                      bottom: 20,
+                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        // --- Thanh tìm kiếm bo tròn + nút Quét đơn AI nổi bật ---
+                        _SearchAndScanBar(
+                          controller: _search,
+                          onSearch: () => catalog.search(_search.text),
+                          onScanTap: () => _navigate(2),
+                        ),
+                        const SizedBox(height: 22),
+
                         if (_section == 0) ...[
-                          _Hero(
+                          _HeroBanner(
                             onScan: () => _navigate(2),
                             onBrowse: () => _navigate(1),
                           ),
-                          const SizedBox(height: 40),
+                          const SizedBox(height: 32),
                           Row(
                             children: [
                               Expanded(
-                                child: Text('Khám phá danh mục',
-                                    style: desktop
-                                        ? Theme.of(context).textTheme.headlineSmall
-                                        : Theme.of(context).textTheme.titleLarge
-                                            ?.copyWith(fontWeight: FontWeight.w700)),
+                                child: Text(
+                                  'Danh mục thuốc',
+                                  style: Theme.of(context).textTheme.titleLarge,
+                                ),
                               ),
                               TextButton.icon(
                                 onPressed: () => _navigate(1),
-                                icon: desktop
-                                    ? const Icon(Icons.arrow_forward, size: 18)
-                                    : const SizedBox.shrink(),
-                                label: const Text('Xem tất cả'),
+                                icon: const Text('Xem tất cả'),
+                                label: const Icon(
+                                  Icons.arrow_forward_rounded,
+                                  size: 16,
+                                ),
+                                style: TextButton.styleFrom(
+                                  foregroundColor: AppTheme.primaryDark,
+                                  textStyle: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
                               ),
                             ],
                           ),
-                          const SizedBox(height: 16),
+                          const SizedBox(height: 14),
                           _CategoryStrip(
                             categories: catalog.categories,
+                            selectedCategoryId: catalog.categoryId,
                             onSelect: (id) async {
                               await catalog.filterByCategory(id);
                               if (mounted) _navigate(1);
                             },
                           ),
-                          const SizedBox(height: 40),
+                          const SizedBox(height: 34),
                         ],
-                        Text(
-                          _section == 0
-                              ? 'Sản phẩm trong danh mục'
-                              : 'Tra cứu sản phẩm',
-                          style: Theme.of(context).textTheme.headlineMedium,
-                        ),
-                        const SizedBox(height: 7),
-                        const Text(
-                          'Tra cứu thông tin sản phẩm và kiểm tra tình trạng bán trước khi đặt hàng.',
-                          style: TextStyle(color: AppTheme.textSecondary),
-                        ),
-                        const SizedBox(height: 20),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 720),
-                          child: TextField(
-                            controller: _search,
-                            textInputAction: TextInputAction.search,
-                            onSubmitted: catalog.search,
-                            decoration: InputDecoration(
-                              hintText:
-                                  'Tìm theo tên thuốc, hoạt chất hoặc hãng',
-                              prefixIcon: const Icon(Icons.search),
-                              suffixIcon: IconButton(
-                                tooltip: 'Tìm kiếm',
-                                onPressed: () => catalog.search(_search.text),
-                                icon: const Icon(Icons.arrow_forward),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 18),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            FilterChip(
-                              label: const Text('Tất cả'),
-                              selected: catalog.categoryId == null,
-                              onSelected: (_) => catalog.filterByCategory(null),
-                            ),
-                            for (final category in catalog.categories)
-                              FilterChip(
-                                label: Text(category.name),
-                                selected: catalog.categoryId == category.id,
-                                onSelected: (_) =>
-                                    catalog.filterByCategory(category.id),
-                              ),
-                            FilterChip(
-                              label: const Text('Còn hàng'),
-                              selected: catalog.inStockOnly,
-                              onSelected: catalog.toggleInStock,
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 26),
+
                         Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
                             Expanded(
-                              child: Text(
-                                catalog.selectedCategory?.name ?? 'Sản phẩm',
-                                style: Theme.of(context).textTheme.titleLarge,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    _section == 0
+                                        ? 'Sản phẩm nổi bật'
+                                        : 'Danh mục sản phẩm',
+                                    style: desktop
+                                        ? Theme.of(context)
+                                            .textTheme
+                                            .headlineMedium
+                                        : Theme.of(context)
+                                            .textTheme
+                                            .titleLarge,
+                                  ),
+                                  const SizedBox(height: 4),
+                                  const Text(
+                                    'Tra cứu thông tin sản phẩm và đặt mua trực tuyến nhanh chóng.',
+                                    style: TextStyle(
+                                      fontSize: 14.5,
+                                      color: AppTheme.textSecondary,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                             if (catalog.searchKeyword != null ||
@@ -190,12 +179,45 @@ class _HomeScreenState extends State<HomeScreen> {
                               ),
                           ],
                         ),
+                        const SizedBox(height: 16),
+
+                        // --- Dải FilterChip bo tròn mềm mại ---
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              _FilterPill(
+                                label: 'Tất cả',
+                                selected: catalog.categoryId == null,
+                                onTap: () => catalog.filterByCategory(null),
+                              ),
+                              const SizedBox(width: 8),
+                              for (final category in catalog.categories) ...[
+                                _FilterPill(
+                                  label: category.name,
+                                  selected: catalog.categoryId == category.id,
+                                  onTap: () =>
+                                      catalog.filterByCategory(category.id),
+                                ),
+                                const SizedBox(width: 8),
+                              ],
+                              _FilterPill(
+                                label: 'Còn hàng',
+                                selected: catalog.inStockOnly,
+                                onTap: () => catalog
+                                    .toggleInStock(!catalog.inStockOnly),
+                              ),
+                            ],
+                          ),
+                        ),
+                        SizedBox(height: compact ? 8 : 12),
                       ],
                     ),
                   ),
                 ),
               ),
             ),
+
             if (catalog.isLoading)
               SliverToBoxAdapter(
                 child: Center(
@@ -225,7 +247,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: SizedBox(
                   height: 300,
                   child: EmptyState(
-                    icon: Icons.search_off,
+                    icon: Icons.search_off_rounded,
                     title: 'Chưa tìm thấy sản phẩm',
                     message: 'Thử một từ khóa hoặc danh mục khác.',
                   ),
@@ -245,8 +267,8 @@ class _HomeScreenState extends State<HomeScreen> {
                           final columns = constraints.maxWidth >= 1000
                               ? 4
                               : constraints.maxWidth >= 650
-                              ? 3
-                              : 2;
+                                  ? 3
+                                  : 2;
                           return GridView.builder(
                             shrinkWrap: true,
                             physics: const NeverScrollableScrollPhysics(),
@@ -254,9 +276,9 @@ class _HomeScreenState extends State<HomeScreen> {
                             gridDelegate:
                                 SliverGridDelegateWithFixedCrossAxisCount(
                                   crossAxisCount: columns,
-                                  crossAxisSpacing: 16,
-                                  mainAxisSpacing: 16,
-                                  mainAxisExtent: columns == 2 ? 292 : 318,
+                                  crossAxisSpacing: columns == 2 ? 12 : 16,
+                                  mainAxisSpacing: columns == 2 ? 14 : 18,
+                                  mainAxisExtent: columns == 2 ? 304 : 334,
                                 ),
                             itemBuilder: (context, index) {
                               final item = catalog.medicines[index];
@@ -266,8 +288,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                   context,
                                   '/medicine/${item.id}',
                                 ),
-                                onAdd:
-                                    item.canPurchaseOnline
+                                onAdd: item.canPurchaseOnline
                                     ? () => _addToCart(item)
                                     : null,
                               );
@@ -279,6 +300,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
               ),
+
             if (catalog.hasMore)
               SliverToBoxAdapter(
                 child: Padding(
@@ -288,12 +310,28 @@ class _HomeScreenState extends State<HomeScreen> {
                         ? const CircularProgressIndicator()
                         : OutlinedButton(
                             onPressed: catalog.loadMore,
+                            style: OutlinedButton.styleFrom(
+                              shape: const StadiumBorder(),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 28,
+                                vertical: 14,
+                              ),
+                            ),
                             child: const Text('Xem thêm sản phẩm'),
                           ),
                   ),
                 ),
               ),
-            const SliverToBoxAdapter(child: SizedBox(height: 48)),
+            const SliverFillRemaining(
+              hasScrollBody: false,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  SizedBox(height: 36),
+                  WebAppFooter(),
+                ],
+              ),
+            ),
           ],
         ),
       ),
@@ -316,20 +354,109 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-class _Hero extends StatelessWidget {
-  const _Hero({required this.onScan, required this.onBrowse});
+class _SearchAndScanBar extends StatelessWidget {
+  const _SearchAndScanBar({
+    required this.controller,
+    required this.onSearch,
+    required this.onScanTap,
+  });
+
+  final TextEditingController controller;
+  final VoidCallback onSearch;
+  final VoidCallback onScanTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(
+          child: Container(
+            decoration: AppTheme.softCardDecoration(radius: 16),
+            child: TextField(
+              controller: controller,
+              textInputAction: TextInputAction.search,
+              onSubmitted: (_) => onSearch(),
+              decoration: InputDecoration(
+                hintText: 'Tìm thuốc theo tên, hoạt chất hoặc hãng...',
+                hintStyle: const TextStyle(
+                  color: AppTheme.textSecondary,
+                  fontSize: 14.5,
+                ),
+                prefixIcon: const Icon(
+                  Icons.search_rounded,
+                  color: AppTheme.primary,
+                ),
+                suffixIcon: IconButton(
+                  tooltip: 'Tìm kiếm',
+                  onPressed: onSearch,
+                  icon: const Icon(
+                    Icons.arrow_forward_rounded,
+                    color: AppTheme.textSecondary,
+                    size: 20,
+                  ),
+                ),
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                filled: false,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 14,
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Tooltip(
+          message: 'Quét đơn thuốc AI',
+          child: Container(
+            width: 52,
+            height: 52,
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [AppTheme.primary, AppTheme.primaryDark],
+              ),
+              borderRadius: BorderRadius.circular(16),
+              boxShadow: AppTheme.primaryGlow,
+            ),
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                onTap: onScanTap,
+                borderRadius: BorderRadius.circular(16),
+                child: const Icon(
+                  Icons.document_scanner_rounded,
+                  color: Colors.white,
+                  size: 24,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _HeroBanner extends StatelessWidget {
+  const _HeroBanner({required this.onScan, required this.onBrowse});
+
   final VoidCallback onScan;
   final VoidCallback onBrowse;
 
   @override
   Widget build(BuildContext context) {
     final compact = MediaQuery.sizeOf(context).width < AppTheme.mobileBreakpoint;
+
     return Container(
-      padding: EdgeInsets.all(compact ? 20 : 40),
+      padding: EdgeInsets.all(compact ? 20 : 34),
       decoration: BoxDecoration(
-        color: compact ? AppTheme.primaryLight : AppTheme.surface,
+        gradient: AppTheme.heroGradient,
         borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-        border: Border.all(color: AppTheme.border),
+        boxShadow: AppTheme.primaryGlow,
       ),
       child: compact ? _mobile(context) : _desktop(context),
     );
@@ -339,7 +466,7 @@ class _Hero extends StatelessWidget {
     children: [
       Expanded(flex: 3, child: _copy(context, compact: false)),
       const SizedBox(width: 32),
-      Expanded(flex: 2, child: _illustration(height: 270)),
+      Expanded(flex: 2, child: _illustration(height: 244)),
     ],
   );
 
@@ -347,27 +474,33 @@ class _Hero extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       _eyebrow(),
-      const SizedBox(height: 16),
+      const SizedBox(height: 14),
       Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
+          const Expanded(
             child: Text(
               'Quét đơn thuốc in máy bằng AI',
-              style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                fontSize: 25,
-                height: 1.18,
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 22,
+                fontWeight: FontWeight.w700,
+                height: 1.2,
               ),
             ),
           ),
-          const SizedBox(width: 8),
-          SizedBox(width: 116, child: _illustration(height: 112)),
+          const SizedBox(width: 12),
+          SizedBox(width: 104, child: _illustration(height: 100)),
         ],
       ),
-      const SizedBox(height: 12),
-      const Text(
-        'Nhận diện tên thuốc, hàm lượng và số lượng từ đơn in máy. Bạn kiểm tra kết quả trước khi xác nhận.',
-        style: TextStyle(color: AppTheme.textSecondary, fontSize: 13, height: 1.5),
+      const SizedBox(height: 10),
+      Text(
+        'Nhận diện nhanh tên thuốc, hàm lượng và số lượng. Kiểm tra kết quả trước khi đặt hàng.',
+        style: TextStyle(
+          color: Colors.white.withValues(alpha: 0.9),
+          fontSize: 13,
+          height: 1.48,
+        ),
       ),
       const SizedBox(height: 18),
       _actions(compact: true),
@@ -378,49 +511,74 @@ class _Hero extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       _eyebrow(),
-      const SizedBox(height: 20),
-      Text(
-        'Quét đơn thuốc in máy nhanh chóng với AI',
-        style: Theme.of(context).textTheme.headlineLarge?.copyWith(
-          fontSize: 38,
-          height: 1.15,
-        ),
-      ),
       const SizedBox(height: 16),
       const Text(
-        'Tải ảnh đơn thuốc in máy để nhận diện tên thuốc, hàm lượng và số lượng. Kiểm tra sản phẩm đối chiếu trước khi xác nhận.',
-        style: TextStyle(color: AppTheme.textSecondary, fontSize: 15, height: 1.5),
+        'Quét đơn thuốc in máy nhanh chóng với AI',
+        style: TextStyle(
+          color: Colors.white,
+          fontSize: 33,
+          fontWeight: FontWeight.w700,
+          height: 1.16,
+          letterSpacing: -0.4,
+        ),
       ),
-      const SizedBox(height: 24),
+      const SizedBox(height: 12),
+      Text(
+        'Tải ảnh đơn thuốc in máy để AI trích xuất tên thuốc, hàm lượng và số lượng. Bạn luôn chủ động rà soát trước khi xác nhận đơn.',
+        style: TextStyle(
+          color: Colors.white.withValues(alpha: 0.92),
+          fontSize: 14.5,
+          height: 1.5,
+        ),
+      ),
+      const SizedBox(height: 22),
       _actions(compact: compact),
     ],
   );
 
   Widget _eyebrow() => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
     decoration: BoxDecoration(
-      color: const Color(0xFFDCE8FF),
-      borderRadius: BorderRadius.circular(999),
+      color: Colors.white.withValues(alpha: 0.18),
+      borderRadius: BorderRadius.circular(AppTheme.radiusPill),
+      border: Border.all(color: Colors.white.withValues(alpha: 0.25)),
     ),
-    child: const Text(
-      'AI Pharmacy · Trợ lý đơn thuốc',
-      style: TextStyle(
-        color: AppTheme.primaryDark,
-        fontSize: 11,
-        fontWeight: FontWeight.w700,
-      ),
+    child: const Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 14),
+        SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            'AI Pharmacy · Trợ lý đơn thuốc',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ],
     ),
   );
 
-  Widget _illustration({required double height}) => ClipRRect(
-    borderRadius: BorderRadius.circular(12),
-    child: SizedBox(
-      width: double.infinity,
-      height: height,
-      child: Transform.scale(
-        scale: 1.14,
-        child: Image.asset('assets/images/home_hero_desktop.jpg',
-            fit: BoxFit.cover),
+  Widget _illustration({required double height}) => Container(
+    height: height,
+    decoration: BoxDecoration(
+      borderRadius: BorderRadius.circular(18),
+      border: Border.all(
+        color: Colors.white.withValues(alpha: 0.28),
+        width: 1.5,
+      ),
+    ),
+    clipBehavior: Clip.antiAlias,
+    child: Transform.scale(
+      scale: 1.08,
+      child: Image.asset(
+        'assets/images/home_hero_desktop.jpg',
+        fit: BoxFit.cover,
       ),
     ),
   );
@@ -429,13 +587,31 @@ class _Hero extends StatelessWidget {
     spacing: 10,
     runSpacing: 10,
     children: [
-      FilledButton.icon(
+      ElevatedButton.icon(
         onPressed: onScan,
+        style: ElevatedButton.styleFrom(
+          backgroundColor: Colors.white,
+          foregroundColor: AppTheme.primaryDark,
+          shape: const StadiumBorder(),
+          padding: EdgeInsets.symmetric(
+            horizontal: compact ? 18 : 22,
+            vertical: 14,
+          ),
+        ),
         icon: const Icon(Icons.document_scanner_outlined, size: 18),
-        label: const Text('Quét đơn thuốc'),
+        label: const Text('Quét đơn thuốc ngay'),
       ),
       OutlinedButton(
         onPressed: onBrowse,
+        style: OutlinedButton.styleFrom(
+          foregroundColor: Colors.white,
+          side: BorderSide(color: Colors.white.withValues(alpha: 0.55)),
+          shape: const StadiumBorder(),
+          padding: EdgeInsets.symmetric(
+            horizontal: compact ? 16 : 20,
+            vertical: 14,
+          ),
+        ),
         child: const Text('Danh mục thuốc'),
       ),
     ],
@@ -443,10 +619,15 @@ class _Hero extends StatelessWidget {
 }
 
 class _CategoryStrip extends StatelessWidget {
-  const _CategoryStrip({required this.categories, required this.onSelect});
+  const _CategoryStrip({
+    required this.categories,
+    required this.onSelect,
+    this.selectedCategoryId,
+  });
 
   final List<MedicineCategory> categories;
   final ValueChanged<int> onSelect;
+  final int? selectedCategoryId;
 
   IconData _iconFor(String name) {
     final value = name.toLowerCase();
@@ -456,7 +637,7 @@ class _CategoryStrip extends StatelessWidget {
     if (value.contains('kháng sinh')) return Icons.science_outlined;
     if (value.contains('mắt')) return Icons.visibility_outlined;
     if (value.contains('tiêu hóa')) return Icons.restaurant_outlined;
-    if (value.contains('tim mạch')) return Icons.favorite_border;
+    if (value.contains('tim mạch')) return Icons.favorite_border_rounded;
     if (value.contains('vitamin')) return Icons.spa_outlined;
     return Icons.medication_outlined;
   }
@@ -464,73 +645,131 @@ class _CategoryStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (categories.isEmpty) {
-      return const Text('Danh mục hiện chưa có dữ liệu.',
-          style: TextStyle(color: AppTheme.textSecondary));
-    }
-    return LayoutBuilder(builder: (context, constraints) {
-      final desktop = constraints.maxWidth >= 900;
-      if (desktop) {
-        return Row(
-          children: [
-            for (final category in categories.take(6)) ...[
-              Expanded(child: _tile(context, category, width: null)),
-              if (category != categories.take(6).last)
-                const SizedBox(width: 12),
-            ],
-          ],
-        );
-      }
-      return SizedBox(
-        height: 126,
-        child: ListView.separated(
-          scrollDirection: Axis.horizontal,
-          itemCount: categories.length,
-          separatorBuilder: (_, __) => const SizedBox(width: 12),
-          itemBuilder: (context, index) =>
-              _tile(context, categories[index], width: 148),
-        ),
+      return const Text(
+        'Danh mục hiện chưa có dữ liệu.',
+        style: TextStyle(color: AppTheme.textSecondary),
       );
-    });
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final desktop = constraints.maxWidth >= 900;
+        if (desktop) {
+          final visible = categories.take(8).toList();
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (var i = 0; i < visible.length; i++) ...[
+                Expanded(child: _categoryTile(visible[i])),
+                if (i < visible.length - 1) const SizedBox(width: 12),
+              ],
+            ],
+          );
+        }
+        return SizedBox(
+          height: 120,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: categories.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 12),
+            itemBuilder: (context, index) => SizedBox(
+              width: 92,
+              child: _categoryTile(categories[index]),
+            ),
+          ),
+        );
+      },
+    );
   }
 
-  Widget _tile(BuildContext context, MedicineCategory category,
-      {required double? width}) => SizedBox(
-            width: width,
-            height: 126,
-            child: Material(
-              color: AppTheme.surface,
-              shape: RoundedRectangleBorder(
-                side: const BorderSide(color: AppTheme.border),
-                borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-              ),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                onTap: () => onSelect(category.id),
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Container(
-                        width: 40,
-                        height: 40,
-                        decoration: BoxDecoration(
-                          color: AppTheme.primaryLight,
-                          borderRadius:
-                              BorderRadius.circular(AppTheme.radiusSm),
-                        ),
-                        child: Icon(_iconFor(category.name),
-                            color: AppTheme.primary),
-                      ),
-                      const Spacer(),
-                      Text(category.name,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.titleMedium),
-                    ],
-                  ),
+  Widget _categoryTile(MedicineCategory category) {
+    final selected = selectedCategoryId == category.id;
+    return InkWell(
+      onTap: () => onSelect(category.id),
+      borderRadius: BorderRadius.circular(18),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 2),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 62,
+              height: 62,
+              decoration: BoxDecoration(
+                color: selected ? AppTheme.primary : AppTheme.surface,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: selected ? AppTheme.primary : AppTheme.cardBorder,
                 ),
+                boxShadow: AppTheme.softShadow,
+              ),
+              child: Icon(
+                _iconFor(category.name),
+                size: 27,
+                color: selected ? Colors.white : AppTheme.primary,
               ),
             ),
-          );
+            const SizedBox(height: 8),
+            Text(
+              category.name,
+              maxLines: 2,
+              textAlign: TextAlign.center,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13,
+                height: 1.25,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                color: selected ? AppTheme.primaryDark : AppTheme.textPrimary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _FilterPill extends StatelessWidget {
+  const _FilterPill({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(AppTheme.radiusPill),
+        boxShadow: selected ? null : AppTheme.softShadow,
+      ),
+      child: Material(
+        color: selected ? AppTheme.primary : AppTheme.surface,
+        shape: StadiumBorder(
+          side: BorderSide(
+            color: selected ? AppTheme.primary : AppTheme.cardBorder,
+            width: 1.0,
+          ),
+        ),
+        child: InkWell(
+        onTap: onTap,
+        customBorder: const StadiumBorder(),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 8),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              color: selected ? Colors.white : AppTheme.textSecondary,
+            ),
+          ),
+        ),
+      ),
+    ),
+    );
+  }
 }

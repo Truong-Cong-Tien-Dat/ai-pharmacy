@@ -24,70 +24,105 @@ class ProfileScreen extends StatelessWidget {
     if (user == null) {
       return Scaffold(
         appBar: AppBar(title: const Text('Tài khoản')),
-        body: const Center(child: CircularProgressIndicator()),
+        body: const MedicalPageBackground(
+          child: Center(child: CircularProgressIndicator()),
+        ),
       );
     }
 
     return CustomerShell(
       activeTab: CustomerTab.profile,
       title: 'Tài khoản',
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 860),
-          child: ListView(
-        padding: AppTheme.pagePadding(context).copyWith(top: 28, bottom: 40),
-        children: [
+      body: CustomScrollView(
+        slivers: [
+          SliverToBoxAdapter(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 860),
+                child: Padding(
+                  padding: AppTheme.pagePadding(context).copyWith(
+                    top: 28,
+                    bottom: 24,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
           // --- Thông tin người dùng ---
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Row(
-                children: [
-                  Container(
-                    width: 56,
-                    height: 56,
-                    decoration: const BoxDecoration(
-                      color: AppTheme.primary,
-                      shape: BoxShape.circle,
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              gradient: AppTheme.heroGradient,
+              borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+              boxShadow: AppTheme.primaryGlow,
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 60,
+                  height: 60,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.22),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.4),
                     ),
-                    child: Center(
-                      child: Text(
-                        _initials(user.fullName),
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 20,
-                          fontWeight: FontWeight.w700,
-                        ),
+                  ),
+                  child: Center(
+                    child: Text(
+                      _initials(user.fullName),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
                   ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          user.fullName,
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        user.fullName,
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        user.email,
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: Colors.white.withValues(alpha: 0.9),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.2),
+                          borderRadius:
+                              BorderRadius.circular(AppTheme.radiusPill),
+                        ),
+                        child: Text(
+                          _roleLabel(user.role),
                           style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          user.email,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            color: AppTheme.textSecondary,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        StatusBadge.neutral(_roleLabel(user.role)),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
 
@@ -98,7 +133,7 @@ class ProfileScreen extends StatelessWidget {
                 child: Text(
                   'THÔNG TIN LIÊN HỆ',
                   style: TextStyle(
-                    fontSize: 12,
+                    fontSize: 13.5,
                     fontWeight: FontWeight.w700,
                     color: AppTheme.textSecondary,
                     letterSpacing: 0.5,
@@ -121,7 +156,9 @@ class ProfileScreen extends StatelessWidget {
           ),
           const SizedBox(height: 6),
 
-          Card(
+          Container(
+            clipBehavior: Clip.antiAlias,
+            decoration: AppTheme.softCardDecoration(radius: AppTheme.radiusMd),
             child: Column(
               children: [
                 _InfoRow(
@@ -154,7 +191,7 @@ class ProfileScreen extends StatelessWidget {
           const Text(
             'QUẢN LÝ',
             style: TextStyle(
-              fontSize: 12,
+              fontSize: 13.5,
               fontWeight: FontWeight.w700,
               color: AppTheme.textSecondary,
               letterSpacing: 0.5,
@@ -162,7 +199,9 @@ class ProfileScreen extends StatelessWidget {
           ),
           const SizedBox(height: 10),
 
-          Card(
+          Container(
+            clipBehavior: Clip.antiAlias,
+            decoration: AppTheme.softCardDecoration(radius: AppTheme.radiusMd),
             child: Column(
               children: [
                 _ActionRow(
@@ -192,16 +231,30 @@ class ProfileScreen extends StatelessWidget {
           OutlinedButton.icon(
             onPressed: () => _logout(context),
             style: OutlinedButton.styleFrom(
+              backgroundColor: AppTheme.surface,
               foregroundColor: AppTheme.error,
               side: const BorderSide(color: AppTheme.error),
             ),
             icon: const Icon(Icons.logout_rounded, size: 20),
             label: const Text('Đăng xuất'),
           ),
-
-        ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
           ),
-        ),
+          const SliverFillRemaining(
+            hasScrollBody: false,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                SizedBox(height: 24),
+                WebAppFooter(),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -279,14 +332,14 @@ class _InfoRow extends StatelessWidget {
                 Text(
                   label,
                   style: const TextStyle(
-                    fontSize: 11,
+                    fontSize: 13,
                     color: AppTheme.textSecondary,
                   ),
                 ),
                 const SizedBox(height: 2),
                 Text(
                   value,
-                  style: const TextStyle(fontSize: 13, height: 1.4),
+                  style: const TextStyle(fontSize: 14.5, height: 1.4),
                 ),
               ],
             ),
@@ -341,7 +394,7 @@ Future<void> _openEditProfile(BuildContext context, UserProfile user) async {
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
         content: Text('Đã cập nhật thông tin liên hệ mặc định'),
-        backgroundColor: AppTheme.secondary,
+        backgroundColor: AppTheme.success,
       ),
     );
   }
@@ -403,25 +456,109 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
     Navigator.of(context).pop(true);
   }
 
+  InputDecoration _dialogInputDecoration({
+    required String label,
+    required String hint,
+    required IconData icon,
+    bool alignTop = false,
+  }) {
+    final baseBorder = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(14),
+      borderSide: const BorderSide(color: AppTheme.border),
+    );
+    return InputDecoration(
+      labelText: label,
+      hintText: hint,
+      alignLabelWithHint: alignTop,
+      prefixIcon: alignTop
+          ? Padding(
+              padding: const EdgeInsets.only(bottom: 24),
+              child: Icon(icon, color: AppTheme.textSecondary),
+            )
+          : Icon(icon, color: AppTheme.textSecondary),
+      filled: true,
+      fillColor: const Color(0xFFF8FAFC),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      border: baseBorder,
+      enabledBorder: baseBorder,
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: AppTheme.primary, width: 1.6),
+      ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: AppTheme.error),
+      ),
+      focusedErrorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: AppTheme.error, width: 1.6),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Chỉnh sửa thông tin liên hệ'),
-      content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420),
+    return Dialog(
+      backgroundColor: AppTheme.surface,
+      surfaceTintColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 460),
         child: SingleChildScrollView(
+          padding: const EdgeInsets.all(26),
           child: Form(
             key: _formKey,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEFF6FF),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: const Icon(
+                        Icons.manage_accounts_rounded,
+                        color: AppTheme.primary,
+                        size: 22,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Text(
+                        'Chỉnh sửa thông tin liên hệ',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.textPrimary,
+                          height: 1.25,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Đóng',
+                      onPressed: _saving
+                          ? null
+                          : () => Navigator.of(context).pop(false),
+                      icon: const Icon(
+                        Icons.close_rounded,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 20),
                 TextFormField(
                   controller: _nameController,
-                  decoration: const InputDecoration(
-                    labelText: 'Họ và tên *',
-                    hintText: 'Nhập họ và tên đầy đủ',
-                    prefixIcon: Icon(Icons.person_outline),
+                  decoration: _dialogInputDecoration(
+                    label: 'Họ và tên *',
+                    hint: 'Nhập họ và tên đầy đủ',
+                    icon: Icons.person_outline_rounded,
                   ),
                   validator: (value) {
                     final v = value?.trim() ?? '';
@@ -431,14 +568,14 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
                     return null;
                   },
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 16),
                 TextFormField(
                   controller: _phoneController,
                   keyboardType: TextInputType.phone,
-                  decoration: const InputDecoration(
-                    labelText: 'Số điện thoại',
-                    hintText: 'Ví dụ: 0901234567',
-                    prefixIcon: Icon(Icons.phone_outlined),
+                  decoration: _dialogInputDecoration(
+                    label: 'Số điện thoại',
+                    hint: 'Ví dụ: 0901234567',
+                    icon: Icons.phone_outlined,
                   ),
                   validator: (value) {
                     final v = value?.trim() ?? '';
@@ -449,59 +586,87 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
                     return null;
                   },
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 16),
                 TextFormField(
                   controller: _addressController,
-                  maxLines: 2,
-                  decoration: const InputDecoration(
-                    labelText: 'Địa chỉ mặc định',
-                    hintText: 'Số nhà, đường, phường/xã, quận/huyện, tỉnh/thành',
-                    prefixIcon: Icon(Icons.location_on_outlined),
+                  minLines: 2,
+                  maxLines: 3,
+                  decoration: _dialogInputDecoration(
+                    label: 'Địa chỉ mặc định',
+                    hint: 'Số nhà, đường, phường/xã, quận/huyện, tỉnh/thành',
+                    icon: Icons.location_on_outlined,
+                    alignTop: true,
                   ),
                 ),
                 if (_error != null) ...[
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 12),
                   Container(
-                    padding: const EdgeInsets.all(10),
+                    padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
                       color: AppTheme.error.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: BorderRadius.circular(12),
                     ),
                     child: Text(
                       _error!,
                       style: const TextStyle(
-                        fontSize: 12,
+                        fontSize: 13,
                         color: AppTheme.error,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),
                 ],
+                const SizedBox(height: 24),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: _saving
+                            ? null
+                            : () => Navigator.of(context).pop(false),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppTheme.textPrimary,
+                          minimumSize: const Size(0, 48),
+                          side: const BorderSide(color: AppTheme.border),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        child: const Text('Huỷ'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: _saving ? null : _submit,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppTheme.primaryDark,
+                          foregroundColor: Colors.white,
+                          minimumSize: const Size(0, 48),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        icon: _saving
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(Icons.check_rounded, size: 18),
+                        label: const Text('Lưu thay đổi'),
+                      ),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.of(context).pop(false),
-          child: const Text('Huỷ'),
-        ),
-        ElevatedButton.icon(
-          onPressed: _saving ? null : _submit,
-          icon: _saving
-              ? const SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: Colors.white,
-                  ),
-                )
-              : const Icon(Icons.save_outlined, size: 16),
-          label: const Text('Lưu'),
-        ),
-      ],
     );
   }
 }

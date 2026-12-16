@@ -4,22 +4,31 @@
 /// phần kiểm thử tập trung vào giao diện và trạng thái.
 library;
 
+import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:ai_pharmacy/core/api/api_client.dart';
 import 'package:ai_pharmacy/core/storage/storage_service.dart';
+import 'package:ai_pharmacy/core/theme/app_theme.dart';
 import 'package:ai_pharmacy/core/utils/formatters.dart';
 import 'package:ai_pharmacy/features/admin/admin_screen.dart';
 import 'package:ai_pharmacy/features/auth/providers/auth_provider.dart';
+import 'package:ai_pharmacy/features/auth/screens/login_screen.dart';
 import 'package:ai_pharmacy/features/cart/providers/cart_provider.dart';
 import 'package:ai_pharmacy/features/cart/screens/cart_screen.dart';
+import 'package:ai_pharmacy/features/home/screens/home_screen.dart';
 import 'package:ai_pharmacy/features/medicine/providers/medicine_provider.dart';
+import 'package:ai_pharmacy/features/medicine/screens/medicine_detail_screen.dart';
 import 'package:ai_pharmacy/features/order/providers/order_provider.dart';
 import 'package:ai_pharmacy/features/order/screens/order_detail_screen.dart';
 import 'package:ai_pharmacy/features/order/widgets/payment_widgets.dart';
 import 'package:ai_pharmacy/features/prescription/providers/prescription_provider.dart';
+import 'package:ai_pharmacy/features/prescription/screens/review_screen.dart';
+import 'package:ai_pharmacy/features/prescription/screens/scan_screen.dart';
 import 'package:ai_pharmacy/features/profile/profile_screen.dart';
 import 'package:ai_pharmacy/shared/models/models.dart';
+import 'package:ai_pharmacy/shared/widgets/common_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -850,7 +859,7 @@ void main() {
       await tester.enterText(
           find.byType(TextFormField).at(2), '99 Nguyễn Văn Linh');
 
-      await tester.tap(find.text('Lưu'));
+      await tester.tap(find.text('Lưu thay đổi'));
       await tester.pumpAndSettle();
 
       expect(sentPatch, isNotNull);
@@ -1192,6 +1201,1354 @@ void main() {
       expect(find.text('Địa chỉ giao hàng: 99 Bạch Đằng'), findsOneWidget);
     });
   });
+
+  group('Modern Soft Medical Blue UI Redesign', () {
+    const utf8Headers = {'content-type': 'application/json; charset=utf-8'};
+
+    testWidgets(
+        'HomeScreen renders search bar, quick-scan CTA, gradient Hero & ProductTiles at 1440px and 390px without overflow',
+        (tester) async {
+      final client = ApiClient(
+        tokenStore: _StaticTokenStore(),
+        httpClient: MockClient((request) async {
+          if (request.url.path.endsWith('/categories')) {
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'data': [
+                  {'id': 1, 'name': 'Giảm đau'},
+                  {'id': 2, 'name': 'Dị ứng'},
+                ],
+              }),
+              200,
+              headers: utf8Headers,
+            );
+          }
+          if (request.url.path.endsWith('/medicines')) {
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'data': [
+                  {
+                    'id': 1,
+                    'name': 'Paracetamol 500mg',
+                    'generic_name': 'Paracetamol',
+                    'unit': 'Hộp',
+                    'price': 32000,
+                    'stock': 50,
+                    'sale_classification': 'OTC',
+                    'online_sale_allowed': 1,
+                    'purchase_limit_enabled': 0,
+                  },
+                  {
+                    'id': 2,
+                    'name': 'Amlodipine 5mg',
+                    'generic_name': 'Amlodipine',
+                    'unit': 'Hộp',
+                    'price': 48000,
+                    'stock': 20,
+                    'sale_classification': 'RX',
+                    'online_sale_allowed': 1,
+                    'purchase_limit_enabled': 0,
+                  },
+                ],
+                'meta': {'total': 2, 'total_pages': 1},
+              }),
+              200,
+              headers: utf8Headers,
+            );
+          }
+          return http.Response(
+            jsonEncode({'success': true, 'data': {'items': [], 'total_items': 0, 'total_price': 0}}),
+            200,
+            headers: utf8Headers,
+          );
+        }),
+      );
+
+      for (final viewport in const [Size(1440, 1080), Size(390, 844)]) {
+        tester.view.physicalSize = viewport;
+        tester.view.devicePixelRatio = 1.0;
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider(create: (_) => AuthProvider(client: client, storage: _FakeStorage())),
+              ChangeNotifierProvider(create: (_) => CartProvider(client: client)),
+              ChangeNotifierProvider(create: (_) => MedicineProvider(client: client)),
+            ],
+            child: const MaterialApp(home: HomeScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Quét đơn thuốc ngay'), findsOneWidget);
+        expect(find.text('Danh mục thuốc'), findsAtLeastNWidgets(1));
+        expect(find.byTooltip('Quét đơn thuốc AI'), findsOneWidget);
+        await tester.dragUntilVisible(
+          find.text('Paracetamol 500mg'),
+          find.byType(CustomScrollView),
+          const Offset(0, -250),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(ProductTile), findsNWidgets(2));
+        expect(find.text('OTC'), findsOneWidget);
+        expect(find.text('Rx'), findsOneWidget);
+      }
+
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+    });
+
+    testWidgets(
+        'MedicineDetailScreen switches description tab chips & displays pinned bottom bar cleanly',
+        (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final client = ApiClient(
+        tokenStore: _StaticTokenStore(),
+        httpClient: MockClient((request) async {
+          if (request.url.path.endsWith('/medicines/15')) {
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'data': {
+                  'id': 15,
+                  'name': 'Cetirizine 10mg',
+                  'generic_name': 'Cetirizine',
+                  'dosage': '10mg',
+                  'dosage_form': 'Viên nén',
+                  'unit': 'Hộp',
+                  'price': 35000,
+                  'stock': 30,
+                  'category_name': 'Dị ứng',
+                  'sale_classification': 'OTC',
+                  'online_sale_allowed': 1,
+                  'purchase_limit_enabled': 0,
+                  'description':
+                      'Công dụng: Giảm triệu chứng viêm mũi dị ứng và mày đay.\n'
+                      'Cách dùng: Người lớn uống 1 viên/ngày.\n'
+                      'Lưu ý: Tránh lái xe nếu buồn ngủ nhẹ.\n'
+                      'Bảo quản: Nơi khô ráo dưới 30 độ C.',
+                },
+              }),
+              200,
+              headers: utf8Headers,
+            );
+          }
+          return http.Response(
+            jsonEncode({'success': true, 'data': {'items': [], 'total_items': 0, 'total_price': 0}}),
+            200,
+            headers: utf8Headers,
+          );
+        }),
+      );
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider(create: (_) => AuthProvider(client: client, storage: _FakeStorage())),
+            ChangeNotifierProvider(create: (_) => CartProvider(client: client)),
+            ChangeNotifierProvider(create: (_) => MedicineProvider(client: client)),
+          ],
+          child: const MaterialApp(home: MedicineDetailScreen(medicineId: 15)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(QuantityStepper), findsOneWidget);
+      expect(find.text('Tổng tạm tính'), findsOneWidget);
+      expect(find.text('Mua ngay'), findsOneWidget);
+      expect(find.text('Công dụng'), findsOneWidget);
+      expect(find.text('Cách dùng'), findsOneWidget);
+      expect(find.text('Lưu ý'), findsOneWidget);
+      expect(find.text('Bảo quản'), findsOneWidget);
+
+      expect(
+        find.text('Giảm triệu chứng viêm mũi dị ứng và mày đay.'),
+        findsOneWidget,
+      );
+
+      await tester.ensureVisible(find.text('Bảo quản'));
+      await tester.tap(find.text('Bảo quản'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Nơi khô ráo dưới 30 độ C.'), findsOneWidget);
+    });
+
+    testWidgets(
+        'ScanPrescriptionScreen shows dashed empty state, scanner brackets, laser & progress ring while uploading',
+        (tester) async {
+      // 1. Empty state
+      final client = ApiClient(
+        tokenStore: _StaticTokenStore(),
+        httpClient: MockClient((_) async => http.Response('{}', 200)),
+      );
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider(create: (_) => CartProvider(client: client)),
+            ChangeNotifierProvider(
+                create: (_) => PrescriptionProvider(client: client)),
+          ],
+          child: const MaterialApp(home: ScanPrescriptionScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Chụp hoặc chọn ảnh đơn thuốc in máy'), findsOneWidget);
+      expect(find.text('Mẹo để AI đọc tốt hơn'), findsOneWidget);
+
+      // 2. Preview + uploading laser & % ring (valid 1x1 transparent PNG)
+      final png1x1 = Uint8List.fromList([
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+        0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+        0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
+        0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+        0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+      ]);
+
+      final pendingUpload = Completer<http.StreamedResponse>();
+      final slowClient = _PendingUploadApiClient(pendingUpload.future);
+      await tester.pumpWidget(
+        MultiProvider(
+          key: const ValueKey('scan-upload-root'),
+          providers: [
+            ChangeNotifierProvider(create: (_) => CartProvider(client: client)),
+            ChangeNotifierProvider(
+                create: (_) => PrescriptionProvider(client: slowClient)),
+          ],
+          child: MaterialApp(
+            home: ScanPrescriptionScreen(
+              key: const ValueKey('preview'),
+              initialPreviewBytes: png1x1,
+              initialPreviewName: 'rx.png',
+            ),
+            routes: {
+              '/prescription/review': (_) =>
+                  const Scaffold(body: Text('REVIEW_OK')),
+            },
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(
+        find.text('Ảnh đơn thuốc đã sẵn sàng trong khung ngắm AI'),
+        findsOneWidget,
+      );
+      expect(find.byTooltip('Chọn ảnh khác'), findsOneWidget);
+      expect(find.byTooltip('Xóa ảnh'), findsOneWidget);
+
+      await tester.tap(find.text('Phân tích đơn thuốc'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(
+        find.text('Đang phân tích đơn thuốc bằng YOLOv8n & VietOCR...'),
+        findsOneWidget,
+      );
+      expect(find.byType(CircularProgressIndicator), findsAtLeastNWidgets(1));
+
+      // Complete upload cleanly and verify 100% transition without dangling timers
+      pendingUpload.complete(
+        http.StreamedResponse(
+          Stream.value(utf8.encode(jsonEncode({
+            'success': true,
+            'data': {
+              'id': 99,
+              'prescription_no': 'RX00099',
+              'status': 'PROCESSED',
+              'items': [
+                {
+                  'id': 1,
+                  'detected_name': 'Paracetamol 500mg',
+                  'detected_quantity': 10,
+                  'status': 'MATCHED',
+                  'medicine_id': 1,
+                  'medicine_name': 'Paracetamol 500mg',
+                  'price': 30000,
+                  'stock': 50,
+                },
+              ],
+            },
+          }))),
+          200,
+          headers: utf8Headers,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('REVIEW_OK'), findsOneWidget);
+    });
+  });
+
+  group('ReviewScreen ingredient similarity & unit mismatch warnings', () {
+    testWidgets(
+      'displays SAME_INGREDIENT, PARTIAL_INGREDIENT, safety notice, and preserves unit mismatch reminder after selection',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 1800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final provider = PrescriptionProvider(client: _FakeApiClient());
+        // ignore: invalid_use_of_visible_for_testing_member
+        provider.seedPrescriptionForTest(
+          Prescription.fromJson({
+            'id': 501,
+            'prescription_no': 'RX00501',
+            'status': 'PROCESSED',
+            'items': [
+              {
+                'id': 11,
+                'detected_name': 'Losartan 50mg',
+                'detected_quantity': 2,
+                'detected_unit': 'Vỉ',
+                'status': 'PARTIAL_MATCH',
+                'unit_mismatch': true,
+                'unit_warning':
+                    'Lệch đơn vị: Đơn kê theo Vỉ, nhà thuốc bán theo Hộp — vui lòng kiểm tra lại số lượng',
+                'suggestions': [
+                  {
+                    'medicine_id': 20,
+                    'name': 'Losartan 50mg',
+                    'unit': 'Hộp',
+                    'price': 95000,
+                    'stock': 40,
+                    'match_score': 1.0,
+                    'sale_classification': 'RX',
+                    'online_sale_allowed': true,
+                    'unit_mismatch': true,
+                    'unit_warning':
+                        'Lệch đơn vị: Đơn kê theo Vỉ, nhà thuốc bán theo Hộp — vui lòng kiểm tra lại số lượng',
+                  },
+                ],
+              },
+              {
+                'id': 12,
+                'detected_name': 'Vitamin E + Vitamin C + Vitamin D',
+                'detected_quantity': 1,
+                'detected_unit': 'Hộp',
+                'status': 'NOT_FOUND',
+                'suggestion_notice':
+                    'Thuốc gợi ý theo thành phần — vui lòng kiểm tra hàm lượng và tham khảo dược sĩ trước khi chọn.',
+                'suggestions': [
+                  {
+                    'medicine_id': 31,
+                    'name': 'Multi E + C 500',
+                    'generic_name': 'Vitamin E + Vitamin C',
+                    'dosage': '400IU/500mg',
+                    'unit': 'Hộp',
+                    'price': 120000,
+                    'stock': 18,
+                    'match_score': 0.6667,
+                    'match_type': 'PARTIAL_INGREDIENT',
+                    'match_label': 'Tương tự thành phần (Trùng 2/3 hoạt chất)',
+                    'matched_ingredients_count': 2,
+                    'total_ingredients_count': 3,
+                    'sale_classification': 'OTC',
+                    'online_sale_allowed': true,
+                  },
+                  {
+                    'medicine_id': 32,
+                    'name': 'Vitamin C Stella 500mg',
+                    'generic_name': 'Acid ascorbic',
+                    'dosage': '500mg',
+                    'unit': 'Hộp',
+                    'price': 35000,
+                    'stock': 60,
+                    'match_score': 1.0,
+                    'match_type': 'SAME_INGREDIENT',
+                    'match_label': 'Cùng hoạt chất',
+                    'sale_classification': 'OTC',
+                    'online_sale_allowed': true,
+                  },
+                ],
+              },
+            ],
+          }),
+        );
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<AuthProvider>(
+                create: (_) => AuthProvider(
+                  client: _FakeApiClient(),
+                  storage: _FakeStorage(),
+                ),
+              ),
+              ChangeNotifierProvider<CartProvider>(
+                create: (_) => CartProvider(client: _FakeApiClient()),
+              ),
+              ChangeNotifierProvider<OrderProvider>(
+                create: (_) => OrderProvider(client: _FakeApiClient()),
+              ),
+              ChangeNotifierProvider<PrescriptionProvider>.value(
+                value: provider,
+              ),
+            ],
+            child: const MaterialApp(home: ReviewScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.textContaining('Lệch đơn vị: Đơn kê theo Vỉ, nhà thuốc bán theo Hộp'),
+          findsOneWidget,
+        );
+        expect(find.text('Đối chiếu 100%'), findsOneWidget);
+        expect(
+          find.text('Tương tự thành phần (Trùng 2/3 hoạt chất)'),
+          findsOneWidget,
+        );
+        expect(find.text('Cùng hoạt chất'), findsOneWidget);
+        expect(
+          find.textContaining('Thuốc gợi ý theo thành phần'),
+          findsOneWidget,
+        );
+
+        // Select the unit-mismatched suggestion -> card must still remind user to verify quantity!
+        await tester.tap(find.text('Losartan 50mg').last);
+        await tester.pumpAndSettle();
+
+        final selectedLosartan =
+            provider.reviewItems.firstWhere((item) => item.id == 11);
+        expect(selectedLosartan.isMatched, isTrue);
+        expect(selectedLosartan.unitMismatch, isTrue);
+        expect(selectedLosartan.unit, 'Hộp');
+        expect(
+          find.textContaining('Lệch đơn vị: Đơn kê theo Vỉ, nhà thuốc bán theo Hộp'),
+          findsOneWidget,
+        );
+      },
+    );
+  });
+
+  group('Soft Medical Blue-Mint Gradient canvas & card elevation', () {
+    testWidgets('AuthLayout, CustomerShell and AdminScreen render MedicalPageBackground with gradient tokens',
+        (tester) async {
+      expect(
+        AppTheme.pageGradient.colors,
+        const [Color(0xFFD6E3F8), Color(0xFFCCE0F7), Color(0xFFD1ECEA)],
+      );
+      expect(AppTheme.surfaceTint, const Color(0xFFF1F6FF));
+      expect(AppTheme.cardBorder, const Color(0xFFFFFFFF));
+      expect(AppTheme.success, const Color(0xFF0D9488));
+      expect(
+        AppTheme.softCardDecoration().boxShadow?.first.color,
+        const Color(0x1A1E3A8A),
+      );
+
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final fakeAdminClient = ApiClient(
+        tokenStore: _StaticTokenStore(),
+        httpClient: MockClient((req) async {
+          final p = req.url.path;
+          if (p.endsWith('/auth/me')) {
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'data': {
+                  'id': 1,
+                  'full_name': 'Admin UI',
+                  'email': 'admin@aipharmacy.vn',
+                  'role': 'ADMIN',
+                },
+              }),
+              200,
+            );
+          }
+          if (p.endsWith('/admin/orders')) {
+            return http.Response(jsonEncode({'success': true, 'data': []}), 200);
+          }
+          if (p.endsWith('/admin/prescriptions')) {
+            return http.Response(jsonEncode({'success': true, 'data': []}), 200);
+          }
+          if (p.endsWith('/medicines')) {
+            return http.Response(
+              jsonEncode({'success': true, 'data': [], 'meta': {'total': 0}}),
+              200,
+            );
+          }
+          if (p.endsWith('/categories')) {
+            return http.Response(jsonEncode({'success': true, 'data': []}), 200);
+          }
+          return http.Response(jsonEncode({'success': true, 'data': {}}), 200);
+        }),
+      );
+
+      final auth = AuthProvider(
+        client: fakeAdminClient,
+        storage: _PreloadedStorage(
+          initialUser: const UserProfile(
+            id: 1,
+            fullName: 'Admin UI',
+            email: 'admin@aipharmacy.vn',
+            role: 'ADMIN',
+          ),
+        ),
+      );
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<AuthProvider>.value(value: auth),
+            ChangeNotifierProvider<CartProvider>(
+              create: (_) => CartProvider(client: _FakeApiClient()),
+            ),
+            ChangeNotifierProvider<OrderProvider>(
+              create: (_) => OrderProvider(client: _FakeApiClient()),
+            ),
+            ChangeNotifierProvider<PrescriptionProvider>(
+              create: (_) => PrescriptionProvider(client: _FakeApiClient()),
+            ),
+          ],
+          child: const MaterialApp(home: LoginScreen()),
+        ),
+      );
+      await tester.pump();
+      expect(find.byType(MedicalPageBackground), findsOneWidget);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<AuthProvider>.value(value: auth),
+            ChangeNotifierProvider<CartProvider>(
+              create: (_) => CartProvider(client: _FakeApiClient()),
+            ),
+            ChangeNotifierProvider<OrderProvider>(
+              create: (_) => OrderProvider(client: _FakeApiClient()),
+            ),
+            ChangeNotifierProvider<PrescriptionProvider>(
+              create: (_) => PrescriptionProvider(client: _FakeApiClient()),
+            ),
+          ],
+          child: const MaterialApp(home: ProfileScreen()),
+        ),
+      );
+      await tester.pump();
+      expect(find.byType(MedicalPageBackground), findsOneWidget);
+
+      await auth.bootstrap();
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            Provider<ApiClient>.value(value: fakeAdminClient),
+            ChangeNotifierProvider<AuthProvider>.value(value: auth),
+          ],
+          child: const MaterialApp(home: AdminScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(MedicalPageBackground), findsOneWidget);
+      expect(find.text('ĐIỀU HƯỚNG'), findsOneWidget);
+    });
+
+    testWidgets(
+      'ReviewScreen displays original prescription viewer (2-col & collapsible), Zoom modal, and omits redundant demo copy',
+      (tester) async {
+        final png1x1 = Uint8List.fromList([
+          0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+          0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+          0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
+          0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+          0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+          0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ]);
+
+        final provider = PrescriptionProvider(client: _FakeApiClient());
+        // ignore: invalid_use_of_visible_for_testing_member
+        provider.seedPrescriptionForTest(
+          Prescription.fromJson({
+            'id': 777,
+            'prescription_no': 'RX00777',
+            'status': 'PROCESSED',
+            'items': [
+              {
+                'id': 1,
+                'detected_name': 'Losartan 50mg',
+                'detected_quantity': 1,
+                'status': 'MATCHED',
+                'medicine_id': 20,
+                'medicine_name': 'Losartan 50mg',
+                'price': 95000,
+                'stock': 20,
+                'sale_classification': 'RX',
+                'online_sale_allowed': true,
+              },
+            ],
+          }),
+          previewBytes: png1x1,
+        );
+
+        Widget buildReview() => MultiProvider(
+              providers: [
+                ChangeNotifierProvider<AuthProvider>(
+                  create: (_) => AuthProvider(
+                    client: _FakeApiClient(),
+                    storage: _FakeStorage(),
+                  ),
+                ),
+                ChangeNotifierProvider<CartProvider>(
+                  create: (_) => CartProvider(client: _FakeApiClient()),
+                ),
+                ChangeNotifierProvider<OrderProvider>(
+                  create: (_) => OrderProvider(client: _FakeApiClient()),
+                ),
+                ChangeNotifierProvider<PrescriptionProvider>.value(
+                  value: provider,
+                ),
+              ],
+              child: const MaterialApp(home: ReviewScreen()),
+            );
+
+        // Wide Web (1280px >= 960): pinned left column + right review column.
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        await tester.pumpWidget(buildReview());
+        await tester.pumpAndSettle();
+
+        expect(find.text('Ảnh đơn thuốc gốc'), findsOneWidget);
+        expect(find.text('Phóng to'), findsOneWidget);
+        expect(find.text('Rx · Thuốc kê đơn'), findsOneWidget);
+        expect(find.textContaining('(Demo)'), findsNothing);
+        expect(
+          find.textContaining('Điểm đối chiếu hỗ trợ tìm sản phẩm'),
+          findsNothing,
+        );
+
+        // Open fullscreen InteractiveViewer zoom modal
+        await tester.tap(find.text('Phóng to'));
+        await tester.pumpAndSettle();
+        expect(find.byType(InteractiveViewer), findsOneWidget);
+        await tester.tap(find.byTooltip('Đóng'));
+        await tester.pumpAndSettle();
+
+        // Compact Mobile (390px < 960): collapsible card toggle present.
+        tester.view.physicalSize = const Size(390, 844);
+        await tester.pumpWidget(buildReview());
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('Thu gọn'), findsOneWidget);
+        await tester.tap(find.byTooltip('Thu gọn'));
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('Mở rộng'), findsOneWidget);
+      },
+    );
+  });
+
+  group('Packaging specs, unit conversion auto-proposal & WebAppFooter', () {
+    testWidgets(
+      'MedicineDetailScreen shows Quy cách đóng gói and ReviewScreen auto-converts Viên/Vỉ to Hộp cleanly',
+      (tester) async {
+        const utf8Headers = {'content-type': 'application/json; charset=utf-8'};
+        final detailClient = ApiClient(
+          tokenStore: _StaticTokenStore(),
+          httpClient: MockClient((req) async {
+            if (req.url.path.endsWith('/medicines/11')) {
+              return http.Response(
+                jsonEncode({
+                  'success': true,
+                  'data': {
+                    'id': 11,
+                    'name': 'Canxi + Vitamin D',
+                    'generic_name': 'Calcium + Cholecalciferol',
+                    'dosage': '600mg',
+                    'dosage_form': 'Viên nén',
+                    'unit': 'Hộp',
+                    'packaging_spec': 'Hộp 3 vỉ x 10 viên',
+                    'units_per_pack': 30,
+                    'blisters_per_pack': 3,
+                    'price': 95000,
+                    'stock': 40,
+                    'sale_classification': 'OTC',
+                    'online_sale_allowed': true,
+                  },
+                }),
+                200,
+                headers: utf8Headers,
+              );
+            }
+            return http.Response(
+              jsonEncode({'success': true, 'data': {}}),
+              200,
+              headers: utf8Headers,
+            );
+          }),
+        );
+
+        tester.view.physicalSize = const Size(1280, 1100);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<AuthProvider>(
+                create: (_) => AuthProvider(
+                  client: detailClient,
+                  storage: _FakeStorage(),
+                ),
+              ),
+              ChangeNotifierProvider<CartProvider>(
+                create: (_) => CartProvider(client: detailClient),
+              ),
+              ChangeNotifierProvider<MedicineProvider>(
+                create: (_) => MedicineProvider(client: detailClient),
+              ),
+            ],
+            child: const MaterialApp(
+              home: MedicineDetailScreen(medicineId: 11),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Quy cách đóng gói'), findsOneWidget);
+        expect(find.text('Hộp 3 vỉ x 10 viên'), findsOneWidget);
+
+        // Test auto-conversion on ReviewScreen for Viên -> Hộp and Vỉ -> Hộp
+        final rxProvider = PrescriptionProvider(client: _FakeApiClient());
+        // ignore: invalid_use_of_visible_for_testing_member
+        rxProvider.seedPrescriptionForTest(
+          Prescription.fromJson({
+            'id': 808,
+            'prescription_no': 'RX00808',
+            'status': 'PROCESSED',
+            'items': [
+              {
+                'id': 1,
+                'detected_name': 'Paracetamol Stella 500mg',
+                'detected_quantity': 53,
+                'detected_unit': 'Viên',
+                'status': 'PARTIAL_MATCH',
+                'unit_mismatch': true,
+                'suggestions': [
+                  {
+                    'medicine_id': 1,
+                    'name': 'Paracetamol Stella 500mg',
+                    'unit': 'Hộp',
+                    'packaging_spec': 'Hộp 10 vỉ x 10 viên',
+                    'units_per_pack': 100,
+                    'blisters_per_pack': 10,
+                    'suggested_converted_quantity': 1,
+                    'price': 45000,
+                    'stock': 80,
+                    'match_score': 1.0,
+                    'unit_mismatch': true,
+                  },
+                ],
+              },
+              {
+                'id': 2,
+                'detected_name': 'Losartan 50mg',
+                'detected_quantity': 6,
+                'detected_unit': 'Vỉ',
+                'status': 'PARTIAL_MATCH',
+                'unit_mismatch': true,
+                'suggestions': [
+                  {
+                    'medicine_id': 20,
+                    'name': 'Losartan 50mg',
+                    'unit': 'Hộp',
+                    'packaging_spec': 'Hộp 3 vỉ x 10 viên',
+                    'units_per_pack': 30,
+                    'blisters_per_pack': 3,
+                    'suggested_converted_quantity': 2,
+                    'price': 95000,
+                    'stock': 50,
+                    'match_score': 1.0,
+                    'unit_mismatch': true,
+                  },
+                ],
+              },
+            ],
+          }),
+        );
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<AuthProvider>(
+                create: (_) => AuthProvider(
+                  client: _FakeApiClient(),
+                  storage: _FakeStorage(),
+                ),
+              ),
+              ChangeNotifierProvider<CartProvider>(
+                create: (_) => CartProvider(client: _FakeApiClient()),
+              ),
+              ChangeNotifierProvider<OrderProvider>(
+                create: (_) => OrderProvider(client: _FakeApiClient()),
+              ),
+              ChangeNotifierProvider<PrescriptionProvider>.value(
+                value: rxProvider,
+              ),
+            ],
+            child: const MaterialApp(home: ReviewScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Quy cách: Hộp 10 vỉ x 10 viên'), findsOneWidget);
+        expect(find.text('Quy cách: Hộp 3 vỉ x 10 viên'), findsOneWidget);
+
+        await tester.ensureVisible(find.text('Paracetamol Stella 500mg').last);
+        await tester.tap(find.text('Paracetamol Stella 500mg').last);
+        await tester.pumpAndSettle();
+
+        final selectedPara =
+            rxProvider.reviewItems.firstWhere((item) => item.id == 1);
+        expect(selectedPara.effectiveQuantity, 1);
+        expect(
+          find.text(
+            'Đã quy đổi tự động: 53 Viên ÷ 100 viên/Hộp (Hộp 10 vỉ x 10 viên) → Đề xuất 1 Hộp',
+          ),
+          findsOneWidget,
+        );
+
+        await tester.ensureVisible(find.text('Losartan 50mg').last);
+        await tester.tap(find.text('Losartan 50mg').last);
+        await tester.pumpAndSettle();
+
+        final selectedLosartan =
+            rxProvider.reviewItems.firstWhere((item) => item.id == 2);
+        expect(selectedLosartan.effectiveQuantity, 2);
+        expect(
+          find.text(
+            'Đã quy đổi tự động: 6 Vỉ ÷ 3 vỉ/Hộp (Hộp 3 vỉ x 10 viên) → Đề xuất 2 Hộp',
+          ),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'WebAppFooter shows 4 columns on wide Web >= 900px, hides on < 900px, and Admin SCR-16 shows 3 packaging fields',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: WebAppFooter(forceShowForTest: true),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Về AI Pharmacy'), findsOneWidget);
+        expect(find.text('Danh mục thuốc'), findsOneWidget);
+        expect(find.text('Hỗ trợ khách hàng'), findsOneWidget);
+        expect(find.text('Thanh toán & Nền tảng'), findsOneWidget);
+        expect(find.text('Tổng đài hỗ trợ: 1800 6868'), findsOneWidget);
+
+        // Mobile viewport (< 900px): hidden completely even with forceShowForTest.
+        tester.view.physicalSize = const Size(390, 844);
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(
+              body: WebAppFooter(forceShowForTest: true),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Về AI Pharmacy'), findsNothing);
+
+        // Default non-web VM hides WebAppFooter even at 1280px.
+        tester.view.physicalSize = const Size(1280, 900);
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(body: WebAppFooter()),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Về AI Pharmacy'), findsNothing);
+
+        // Admin SCR-16 Add Medicine modal displays all 3 packaging fields.
+        final adminClient = ApiClient(
+          tokenStore: _StaticTokenStore(),
+          httpClient: MockClient((req) async {
+            final p = req.url.path;
+            if (p.endsWith('/auth/me')) {
+              return http.Response(
+                jsonEncode({
+                  'success': true,
+                  'data': {
+                    'id': 1,
+                    'full_name': 'Admin UI',
+                    'email': 'admin@aipharmacy.vn',
+                    'role': 'ADMIN',
+                  },
+                }),
+                200,
+              );
+            }
+            if (p.endsWith('/medicines')) {
+              return http.Response(
+                jsonEncode({'success': true, 'data': [], 'meta': {'total': 0}}),
+                200,
+              );
+            }
+            if (p.endsWith('/admin/orders') ||
+                p.endsWith('/admin/prescriptions') ||
+                p.endsWith('/categories')) {
+              return http.Response(jsonEncode({'success': true, 'data': []}), 200);
+            }
+            return http.Response(jsonEncode({'success': true, 'data': {}}), 200);
+          }),
+        );
+        final auth = AuthProvider(
+          client: adminClient,
+          storage: _PreloadedStorage(
+            initialUser: const UserProfile(
+              id: 1,
+              fullName: 'Admin UI',
+              email: 'admin@aipharmacy.vn',
+              role: 'ADMIN',
+            ),
+          ),
+        );
+        await auth.bootstrap();
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              Provider<ApiClient>.value(value: adminClient),
+              ChangeNotifierProvider<AuthProvider>.value(value: auth),
+            ],
+            child: const MaterialApp(home: AdminScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Quản lý thuốc').first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Thêm thuốc'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Quy cách đóng gói'), findsOneWidget);
+        expect(find.text('Tổng số viên/gói mỗi hộp'), findsOneWidget);
+        expect(find.text('Số vỉ mỗi hộp'), findsOneWidget);
+      },
+    );
+  });
+
+  group('Medicine image upload & thumbnails across Admin & Orders', () {
+    const utf8Headers = {'content-type': 'application/json; charset=utf-8'};
+
+    testWidgets(
+      'MedicineThumbnail resolves relative URLs, memory previews, and renders fallback cleanly',
+      (tester) async {
+        // Minimal valid 1x1 transparent PNG bytes
+        final tinyPng = Uint8List.fromList([
+          0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+          0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+          0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+          0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+          0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41,
+          0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+          0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+          0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+          0x42, 0x60, 0x82,
+        ]);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Row(
+                children: [
+                  const MedicineThumbnail(
+                    imageUrl: '/files/medicines/real_01_paracetamol_stella.jpg',
+                    size: 56,
+                  ),
+                  MedicineThumbnail(
+                    imageUrl: null,
+                    memoryBytes: tinyPng,
+                    size: 96,
+                    borderRadius: 16,
+                  ),
+                  const MedicineThumbnail(
+                    imageUrl: null,
+                    size: 48,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final images = tester.widgetList<Image>(find.byType(Image)).toList();
+        expect(images, hasLength(2));
+        expect((images.first.image as NetworkImage).url, endsWith('/files/medicines/real_01_paracetamol_stella.jpg'));
+        expect(images.last.image, isA<MemoryImage>());
+        expect(find.byIcon(Icons.medication_rounded), findsAtLeastNWidgets(1));
+      },
+    );
+
+    testWidgets(
+      'AdminScreen shows MedicineThumbnail in Medicines, Inventory & Orders, and modal uploads/clears image_url via API',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 1100);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final tinyPng = Uint8List.fromList([
+          0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+          0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+          0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+          0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+          0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41,
+          0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+          0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+          0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+          0x42, 0x60, 0x82,
+        ]);
+
+        var uploadCalled = false;
+        String? savedMethod;
+        String? savedPath;
+        Map<String, dynamic>? savedPayload;
+
+        final sampleMedicine = {
+          'id': 11,
+          'name': 'Canxi + Vitamin D',
+          'generic_name': 'Calcium + Cholecalciferol',
+          'dosage': '600mg',
+          'unit': 'Hộp',
+          'packaging_spec': 'Hộp 3 vỉ x 10 viên',
+          'units_per_pack': 30,
+          'blisters_per_pack': 3,
+          'price': 79000,
+          'stock': 89,
+          'image_url': '/files/medicines/real_11_canxi_vitamin_d.jpg',
+          'sale_classification': 'OTC',
+          'online_sale_allowed': true,
+          'purchase_limit_enabled': false,
+        };
+
+        final client = ApiClient(
+          tokenStore: _StaticTokenStore(),
+          httpClient: MockClient((req) async {
+            final p = req.url.path;
+            if (p.endsWith('/auth/me')) {
+              return http.Response(
+                jsonEncode({
+                  'success': true,
+                  'data': {
+                    'id': 1,
+                    'full_name': 'Admin UI',
+                    'email': 'admin@aipharmacy.vn',
+                    'role': 'ADMIN',
+                  },
+                }),
+                200,
+                headers: utf8Headers,
+              );
+            }
+            if (p.endsWith('/medicines') && req.method == 'GET') {
+              return http.Response(
+                jsonEncode({
+                  'success': true,
+                  'data': [sampleMedicine],
+                  'meta': {'total': 1},
+                }),
+                200,
+                headers: utf8Headers,
+              );
+            }
+            if (p.endsWith('/admin/inventory') && req.method == 'GET') {
+              return http.Response(
+                jsonEncode({
+                  'success': true,
+                  'data': [
+                    {
+                      ...sampleMedicine,
+                      'medicine_id': 11,
+                      'medicine_name': 'Canxi + Vitamin D',
+                      'quantity': 89,
+                    },
+                  ],
+                  'meta': {'total': 1},
+                }),
+                200,
+                headers: utf8Headers,
+              );
+            }
+            if (p.endsWith('/admin/orders')) {
+              return http.Response(
+                jsonEncode({
+                  'success': true,
+                  'data': [
+                    {
+                      'id': 91,
+                      'order_no': 'HD000091',
+                      'status': 'PENDING_CONFIRMATION',
+                      'total_amount': 79000,
+                      'customer_name': 'Khách A',
+                      'recipient_name': 'Nguyễn Nhận Hàng',
+                      'recipient_phone': '0911222333',
+                      'shipping_address': '12 Lê Duẩn',
+                      'payment_method': 'COD',
+                      'payment_status': 'PENDING',
+                      'issue_status': 'NONE',
+                      'created_at': '2026-12-16T10:00:00Z',
+                      'items': [
+                        {
+                          'id': 501,
+                          'medicine_id': 11,
+                          'medicine_name': 'Canxi + Vitamin D',
+                          'image_url': '/files/medicines/real_11_canxi_vitamin_d.jpg',
+                          'quantity': 1,
+                          'unit_price': 79000,
+                          'total_price': 79000,
+                        },
+                      ],
+                    },
+                  ],
+                }),
+                200,
+                headers: utf8Headers,
+              );
+            }
+            if (p.endsWith('/admin/medicines/upload-image') &&
+                req.method == 'POST') {
+              uploadCalled = true;
+              return http.Response(
+                jsonEncode({
+                  'success': true,
+                  'data': {
+                    'image_url': '/files/medicines/med_uploaded_999.png',
+                    'size': tinyPng.length,
+                  },
+                }),
+                201,
+                headers: utf8Headers,
+              );
+            }
+            if (p.endsWith('/admin/medicines/11') && req.method == 'PATCH') {
+              savedMethod = req.method;
+              savedPath = p;
+              savedPayload = jsonDecode(req.body) as Map<String, dynamic>;
+              return http.Response(
+                jsonEncode({
+                  'success': true,
+                  'data': {
+                    ...sampleMedicine,
+                    'image_url': savedPayload!['image_url'],
+                  },
+                }),
+                200,
+                headers: utf8Headers,
+              );
+            }
+            if (p.endsWith('/admin/prescriptions') || p.endsWith('/categories')) {
+              return http.Response(
+                jsonEncode({'success': true, 'data': []}),
+                200,
+                headers: utf8Headers,
+              );
+            }
+            return http.Response(
+              jsonEncode({'success': true, 'data': {}}),
+              200,
+              headers: utf8Headers,
+            );
+          }),
+        );
+
+        final auth = AuthProvider(
+          client: client,
+          storage: _PreloadedStorage(
+            initialUser: const UserProfile(
+              id: 1,
+              fullName: 'Admin UI',
+              email: 'admin@aipharmacy.vn',
+              role: 'ADMIN',
+            ),
+          ),
+        );
+        await auth.bootstrap();
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              Provider<ApiClient>.value(value: client),
+              ChangeNotifierProvider<AuthProvider>.value(value: auth),
+            ],
+            child: MaterialApp(
+              home: AdminScreen(
+                pickMedicineImageForTest: () async =>
+                    (bytes: tinyPng, name: 'new_box.png'),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Tab Tồn kho hiển thị MedicineThumbnail (48x48)
+        await tester.tap(find.text('Tồn kho').first);
+        await tester.pumpAndSettle();
+        expect(find.byType(MedicineThumbnail), findsAtLeastNWidgets(1));
+        expect(find.text('Còn 89 Hộp'), findsOneWidget);
+
+        // 2. Tab Đơn hàng hiển thị danh sách SẢN PHẨM kèm OrderItemProductRow & MedicineThumbnail
+        await tester.tap(find.text('Đơn hàng').first);
+        await tester.pumpAndSettle();
+        expect(find.text('SẢN PHẨM (1)'), findsOneWidget);
+        expect(find.byType(OrderItemProductRow), findsOneWidget);
+        expect(find.byType(MedicineThumbnail), findsAtLeastNWidgets(1));
+
+        // 3. Tab Quản lý thuốc hiển thị MedicineThumbnail (56x56) và modal upload ảnh mới
+        await tester.tap(find.text('Quản lý thuốc').first);
+        await tester.pumpAndSettle();
+        expect(find.byType(MedicineThumbnail), findsAtLeastNWidgets(1));
+
+        await tester.tap(find.text('Chỉnh sửa'));
+        await tester.pumpAndSettle();
+        expect(find.text('Ảnh minh họa sản phẩm'), findsOneWidget);
+        expect(find.text('Đang dùng ảnh hiện tại của sản phẩm'), findsOneWidget);
+
+        await tester.tap(find.text('Chọn ảnh sản phẩm'));
+        await tester.pumpAndSettle();
+        expect(uploadCalled, isTrue);
+        expect(find.text('Đã tải ảnh mới lên sẵn sàng lưu'), findsOneWidget);
+
+        await tester.tap(find.text('Lưu sản phẩm'));
+        await tester.pumpAndSettle();
+        expect(savedMethod, 'PATCH');
+        expect(savedPath, endsWith('/admin/medicines/11'));
+        expect(savedPayload?['image_url'], '/files/medicines/med_uploaded_999.png');
+
+        // 4. Kiểm tra nút "Dùng ảnh mặc định" gửi image_url = null khi lưu
+        await tester.tap(find.text('Chỉnh sửa'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Dùng ảnh mặc định'));
+        await tester.pumpAndSettle();
+        expect(find.text('Đang dùng ảnh mặc định (chưa chọn ảnh)'), findsOneWidget);
+        await tester.tap(find.text('Lưu sản phẩm'));
+        await tester.pumpAndSettle();
+        expect(savedPayload?.containsKey('image_url'), isTrue);
+        expect(savedPayload?['image_url'], isNull);
+      },
+    );
+
+    testWidgets(
+      'Customer OrderDetailScreen renders OrderItemProductRow with MedicineThumbnail',
+      (tester) async {
+        final client = ApiClient(
+          tokenStore: _StaticTokenStore(),
+          httpClient: MockClient((req) async {
+            if (req.url.path.endsWith('/orders/91')) {
+              return http.Response(
+                jsonEncode({
+                  'success': true,
+                  'data': {
+                    'id': 91,
+                    'order_no': 'HD000091',
+                    'status': 'PENDING_CONFIRMATION',
+                    'total_amount': 79000,
+                    'payment_method': 'COD',
+                    'payment_status': 'PENDING',
+                    'issue_status': 'NONE',
+                    'created_at': '2026-12-16T10:00:00Z',
+                    'items': [
+                      {
+                        'id': 501,
+                        'medicine_id': 11,
+                        'medicine_name': 'Canxi + Vitamin D',
+                        'image_url': '/files/medicines/real_11_canxi_vitamin_d.jpg',
+                        'quantity': 1,
+                        'unit_price': 79000,
+                        'total_price': 79000,
+                      },
+                    ],
+                  },
+                }),
+                200,
+                headers: utf8Headers,
+              );
+            }
+            return http.Response(jsonEncode({'success': true, 'data': {}}), 200);
+          }),
+        );
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              Provider<ApiClient>.value(value: client),
+              ChangeNotifierProvider<AuthProvider>(
+                create: (_) => AuthProvider(client: client, storage: _FakeStorage()),
+              ),
+              ChangeNotifierProvider<CartProvider>(
+                create: (_) => CartProvider(client: client),
+              ),
+              ChangeNotifierProvider<OrderProvider>(
+                create: (_) => OrderProvider(client: client),
+              ),
+            ],
+            child: const MaterialApp(home: OrderDetailScreen(orderId: 91)),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(OrderItemProductRow), findsOneWidget);
+        expect(find.byType(MedicineThumbnail), findsOneWidget);
+        final img = tester.widget<Image>(find.byType(Image).first);
+        expect((img.image as NetworkImage).url, endsWith('/files/medicines/real_11_canxi_vitamin_d.jpg'));
+      },
+    );
+  });
+}
+
+class _PendingUploadApiClient extends ApiClient {
+  _PendingUploadApiClient(this._future)
+      : super(
+          tokenStore: _StaticTokenStore(),
+          httpClient: MockClient((_) async => http.Response('{}', 200)),
+        );
+
+  final Future<http.StreamedResponse> _future;
+
+  @override
+  Future<Map<String, dynamic>> uploadPrescriptionImage({
+    required Uint8List bytes,
+    required String filename,
+    bool authenticated = true,
+  }) async {
+    final streamed = await _future;
+    final raw = await streamed.stream.bytesToString();
+    return jsonDecode(raw) as Map<String, dynamic>;
+  }
 }
 
 /// Dựng provider với 3 dòng mẫu: 1 khớp + đủ hàng, 1 khớp nhưng thiếu hàng,

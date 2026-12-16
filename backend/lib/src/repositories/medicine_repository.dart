@@ -12,7 +12,8 @@ class MedicineRepository {
 
   static const _selectColumns = '''
     m.id, m.category_id, m.name, m.generic_name, m.brand_name, m.dosage,
-    m.unit, m.description, m.price, m.image_url, m.is_active,
+    m.unit, m.packaging_spec, m.units_per_pack, m.blisters_per_pack,
+    m.description, m.price, m.image_url, m.is_active,
     m.sale_classification, m.dosage_form, m.online_sale_allowed,
     m.purchase_limit_enabled, m.max_purchase_quantity,
     m.purchase_limit_days, m.restriction_reason,
@@ -25,15 +26,12 @@ class MedicineRepository {
     LEFT JOIN medicine_categories c ON c.id = m.category_id
   ''';
 
-  /// Danh sách thuốc có phân trang + search + filter (mục 31).
-  Future<({List<Medicine> items, int total})> list({
+  ({String clause, List<Object?> params}) _buildMedicineWhere({
     String? search,
     int? categoryId,
     bool inStockOnly = false,
     bool activeOnly = true,
-    int page = 1,
-    int limit = 20,
-  }) async {
+  }) {
     final where = <String>[];
     final params = <Object?>[];
 
@@ -58,21 +56,41 @@ class MedicineRepository {
       params.addAll([keyword, keyword, keyword, keyword.toLowerCase()]);
     }
 
-    final whereClause = where.isEmpty
-        ? ''
-        : 'WHERE ${where.map((w) => '($w)').join(' AND ')}';
+    return (
+      clause: where.isEmpty
+          ? ''
+          : 'WHERE ${where.map((w) => '($w)').join(' AND ')}',
+      params: params,
+    );
+  }
+
+  /// Danh sách thuốc có phân trang + search + filter (mục 31).
+  Future<({List<Medicine> items, int total})> list({
+    String? search,
+    int? categoryId,
+    bool inStockOnly = false,
+    bool activeOnly = true,
+    int page = 1,
+    int limit = 20,
+  }) async {
+    final filter = _buildMedicineWhere(
+      search: search,
+      categoryId: categoryId,
+      inStockOnly: inStockOnly,
+      activeOnly: activeOnly,
+    );
 
     final countResult = await _db.query(
-      'SELECT COUNT(*) AS total $_fromJoin $whereClause',
-      params,
+      'SELECT COUNT(*) AS total $_fromJoin ${filter.clause}',
+      filter.params,
     );
     final total = (countResult.first['total'] as int?) ?? 0;
 
     final offset = (page - 1) * limit;
     final dataResult = await _db.query(
-      'SELECT $_selectColumns $_fromJoin $whereClause '
+      'SELECT $_selectColumns $_fromJoin ${filter.clause} '
       'ORDER BY m.name ASC LIMIT ? OFFSET ?',
-      [...params, limit, offset],
+      [...filter.params, limit, offset],
     );
 
     return (
@@ -120,6 +138,9 @@ class MedicineRepository {
     String? genericName,
     String? brandName,
     String? dosage,
+    String? packagingSpec,
+    int? unitsPerPack,
+    int? blistersPerPack,
     String? description,
     String? imageUrl,
     String saleClassification = 'UNKNOWN',
@@ -136,12 +157,13 @@ class MedicineRepository {
       '''
       INSERT INTO medicines
         (category_id, name, generic_name, brand_name, dosage, unit,
+         packaging_spec, units_per_pack, blisters_per_pack,
          description, price, image_url, is_active, search_key,
          sale_classification, classification_source, classified_by,
          classified_at, dosage_form, online_sale_allowed,
          purchase_limit_enabled, max_purchase_quantity,
          purchase_limit_days, restriction_reason)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?,
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?,
               CASE WHEN ? IS NULL THEN NULL ELSE NOW() END, ?, ?, ?, ?, ?, ?)
       ''',
       [
@@ -151,6 +173,9 @@ class MedicineRepository {
         brandName,
         dosage,
         unit,
+        packagingSpec,
+        unitsPerPack,
+        blistersPerPack,
         description,
         price,
         imageUrl,
@@ -187,9 +212,16 @@ class MedicineRepository {
     String? brandName,
     String? dosage,
     String? unit,
+    String? packagingSpec,
+    bool clearPackagingSpec = false,
+    int? unitsPerPack,
+    bool clearUnitsPerPack = false,
+    int? blistersPerPack,
+    bool clearBlistersPerPack = false,
     String? description,
     double? price,
     String? imageUrl,
+    bool clearImageUrl = false,
     bool? isActive,
     String? saleClassification,
     String? classificationSource,
@@ -220,9 +252,28 @@ class MedicineRepository {
     if (brandName != null) set('brand_name', brandName);
     if (dosage != null) set('dosage', dosage);
     if (unit != null) set('unit', unit);
+    if (clearPackagingSpec) {
+      set('packaging_spec', null);
+    } else if (packagingSpec != null) {
+      set('packaging_spec', packagingSpec);
+    }
+    if (clearUnitsPerPack) {
+      set('units_per_pack', null);
+    } else if (unitsPerPack != null) {
+      set('units_per_pack', unitsPerPack);
+    }
+    if (clearBlistersPerPack) {
+      set('blisters_per_pack', null);
+    } else if (blistersPerPack != null) {
+      set('blisters_per_pack', blistersPerPack);
+    }
     if (description != null) set('description', description);
     if (price != null) set('price', price);
-    if (imageUrl != null) set('image_url', imageUrl);
+    if (clearImageUrl) {
+      set('image_url', null);
+    } else if (imageUrl != null) {
+      set('image_url', imageUrl);
+    }
     if (isActive != null) set('is_active', isActive ? 1 : 0);
     if (saleClassification != null) {
       set('sale_classification', saleClassification);
@@ -293,6 +344,43 @@ class MedicineRepository {
     );
     if (result.isEmpty) return 0;
     return (result.first['quantity'] as int?) ?? 0;
+  }
+
+  /// Danh sách tồn kho Admin (JOIN medicines để lấy kèm m.image_url, đơn vị, quy cách).
+  Future<({List<Medicine> items, int total})> listInventory({
+    String? search,
+    bool activeOnly = true,
+    int page = 1,
+    int limit = 50,
+  }) async {
+    final filter = _buildMedicineWhere(
+      search: search,
+      activeOnly: activeOnly,
+    );
+
+    const inventoryFrom = '''
+      FROM inventory i
+      JOIN medicines m ON m.id = i.medicine_id
+      LEFT JOIN medicine_categories c ON c.id = m.category_id
+    ''';
+
+    final countResult = await _db.query(
+      'SELECT COUNT(*) AS total $inventoryFrom ${filter.clause}',
+      filter.params,
+    );
+    final total = (countResult.first['total'] as int?) ?? 0;
+
+    final offset = (page - 1) * limit;
+    final dataResult = await _db.query(
+      'SELECT $_selectColumns $inventoryFrom ${filter.clause} '
+      'ORDER BY m.name ASC LIMIT ? OFFSET ?',
+      [...filter.params, limit, offset],
+    );
+
+    return (
+      items: dataResult.rowMaps.map(Medicine.fromRow).toList(),
+      total: total,
+    );
   }
 }
 

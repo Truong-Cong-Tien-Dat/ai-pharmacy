@@ -135,6 +135,9 @@ class Medicine {
     this.purchaseLimitDays,
     this.restrictionReason,
     this.dosageForm,
+    this.packagingSpec,
+    this.unitsPerPack,
+    this.blistersPerPack,
   });
 
   final int id;
@@ -156,6 +159,9 @@ class Medicine {
   final int? purchaseLimitDays;
   final String? restrictionReason;
   final String? dosageForm;
+  final String? packagingSpec;
+  final int? unitsPerPack;
+  final int? blistersPerPack;
 
   /// Chỉ hiển thị lý do có thể đọc được; mã nội bộ vẫn ở dữ liệu API.
   String? get customerRestrictionReason {
@@ -181,10 +187,10 @@ class Medicine {
   }
 
   factory Medicine.fromJson(Map<String, dynamic> json) => Medicine(
-    id: _asInt(json['id']),
-    name: json['name']?.toString() ?? '',
+    id: _asInt(json['id'] ?? json['medicine_id']),
+    name: (json['name'] ?? json['medicine_name'])?.toString() ?? '',
     price: _asDouble(json['price']),
-    stock: _asInt(json['stock']),
+    stock: _asInt(json['stock'] ?? json['quantity']),
     genericName: json['generic_name']?.toString(),
     brandName: json['brand_name']?.toString(),
     dosage: json['dosage']?.toString(),
@@ -208,6 +214,13 @@ class Medicine {
         : _asInt(json['purchase_limit_days']),
     restrictionReason: json['restriction_reason']?.toString(),
     dosageForm: json['dosage_form']?.toString(),
+    packagingSpec: json['packaging_spec']?.toString(),
+    unitsPerPack: json['units_per_pack'] == null
+        ? null
+        : _asInt(json['units_per_pack']),
+    blistersPerPack: json['blisters_per_pack'] == null
+        ? null
+        : _asInt(json['blisters_per_pack']),
   );
 }
 
@@ -284,6 +297,7 @@ class OrderItem {
     required this.unitPrice,
     required this.totalPrice,
     this.medicineId,
+    this.imageUrl,
   });
 
   final int id;
@@ -292,6 +306,7 @@ class OrderItem {
   final double unitPrice;
   final double totalPrice;
   final int? medicineId;
+  final String? imageUrl;
 
   factory OrderItem.fromJson(Map<String, dynamic> json) => OrderItem(
     id: _asInt(json['id']),
@@ -302,6 +317,9 @@ class OrderItem {
     medicineId: json['medicine_id'] == null
         ? null
         : _asInt(json['medicine_id']),
+    imageUrl: AppConfig.resolveImageUrl(
+      (json['image_url'] ?? json['medicine_image_url'])?.toString(),
+    ),
   );
 }
 
@@ -472,6 +490,20 @@ class MedicineSuggestion {
     this.matchScore = 0,
     this.saleClassification = 'UNKNOWN',
     this.onlineSaleAllowed = false,
+    this.genericName,
+    this.dosage,
+    this.unit,
+    this.matchType,
+    this.matchLabel,
+    this.matchedIngredientsCount,
+    this.totalIngredientsCount,
+    this.unitMismatch = false,
+    this.unitWarning,
+    this.safetyNotice,
+    this.packagingSpec,
+    this.unitsPerPack,
+    this.blistersPerPack,
+    this.suggestedConvertedQuantity,
   });
 
   final int medicineId;
@@ -481,6 +513,24 @@ class MedicineSuggestion {
   final double matchScore;
   final String saleClassification;
   final bool onlineSaleAllowed;
+  final String? genericName;
+  final String? dosage;
+  final String? unit;
+  final String? matchType;
+  final String? matchLabel;
+  final int? matchedIngredientsCount;
+  final int? totalIngredientsCount;
+  final bool unitMismatch;
+  final String? unitWarning;
+  final String? safetyNotice;
+  final String? packagingSpec;
+  final int? unitsPerPack;
+  final int? blistersPerPack;
+  final int? suggestedConvertedQuantity;
+
+  bool get isSameIngredient => matchType == 'SAME_INGREDIENT';
+  bool get isPartialIngredient => matchType == 'PARTIAL_INGREDIENT';
+  bool get isIngredientMatch => isSameIngredient || isPartialIngredient;
 
   bool get canPurchaseOnline =>
       _canPurchaseClassificationOnline(saleClassification, onlineSaleAllowed, stock);
@@ -496,6 +546,31 @@ class MedicineSuggestion {
             json['sale_classification']?.toString() ?? 'UNKNOWN',
         onlineSaleAllowed: json['online_sale_allowed'] == true ||
             json['online_sale_allowed'] == 1,
+        genericName: json['generic_name']?.toString(),
+        dosage: json['dosage']?.toString(),
+        unit: json['unit']?.toString(),
+        matchType: json['match_type']?.toString(),
+        matchLabel: json['match_label']?.toString(),
+        matchedIngredientsCount: json['matched_ingredients_count'] == null
+            ? null
+            : _asInt(json['matched_ingredients_count']),
+        totalIngredientsCount: json['total_ingredients_count'] == null
+            ? null
+            : _asInt(json['total_ingredients_count']),
+        unitMismatch:
+            json['unit_mismatch'] == true || json['unit_mismatch'] == 1,
+        unitWarning: json['unit_warning']?.toString(),
+        safetyNotice: json['safety_notice']?.toString(),
+        packagingSpec: json['packaging_spec']?.toString(),
+        unitsPerPack: json['units_per_pack'] == null
+            ? null
+            : _asInt(json['units_per_pack']),
+        blistersPerPack: json['blisters_per_pack'] == null
+            ? null
+            : _asInt(json['blisters_per_pack']),
+        suggestedConvertedQuantity: json['suggested_converted_quantity'] == null
+            ? null
+            : _asInt(json['suggested_converted_quantity']),
       );
 }
 
@@ -522,6 +597,14 @@ class PrescriptionItem {
     this.warnings = const [],
     this.saleClassification = 'UNKNOWN',
     this.onlineSaleAllowed = false,
+    this.unitMismatch = false,
+    this.unitWarning,
+    this.suggestionNotice,
+    this.packagingSpec,
+    this.unitsPerPack,
+    this.blistersPerPack,
+    this.suggestedConvertedQuantity,
+    this.conversionNotice,
   });
 
   final int id;
@@ -554,6 +637,17 @@ class PrescriptionItem {
   final List<String> warnings;
   final String saleClassification;
   final bool onlineSaleAllowed;
+  final bool unitMismatch;
+  final String? unitWarning;
+  final String? suggestionNotice;
+  final String? packagingSpec;
+  final int? unitsPerPack;
+  final int? blistersPerPack;
+  final int? suggestedConvertedQuantity;
+  final String? conversionNotice;
+
+  bool get hasIngredientSuggestions =>
+      suggestions.any((s) => s.isIngredientMatch);
 
   bool get canPurchaseOnline => _canPurchaseClassificationOnline(
     saleClassification,
@@ -591,6 +685,14 @@ class PrescriptionItem {
     String? unit,
     String? saleClassification,
     bool? onlineSaleAllowed,
+    bool? unitMismatch,
+    String? unitWarning,
+    String? suggestionNotice,
+    String? packagingSpec,
+    int? unitsPerPack,
+    int? blistersPerPack,
+    int? suggestedConvertedQuantity,
+    String? conversionNotice,
   }) => PrescriptionItem(
     id: id,
     detectedName: detectedName,
@@ -616,6 +718,18 @@ class PrescriptionItem {
     onlineSaleAllowed: clearMedicine
         ? false
         : (onlineSaleAllowed ?? this.onlineSaleAllowed),
+    unitMismatch: clearMedicine ? false : (unitMismatch ?? this.unitMismatch),
+    unitWarning: clearMedicine ? null : (unitWarning ?? this.unitWarning),
+    suggestionNotice: suggestionNotice ?? this.suggestionNotice,
+    packagingSpec: clearMedicine ? null : (packagingSpec ?? this.packagingSpec),
+    unitsPerPack: clearMedicine ? null : (unitsPerPack ?? this.unitsPerPack),
+    blistersPerPack:
+        clearMedicine ? null : (blistersPerPack ?? this.blistersPerPack),
+    suggestedConvertedQuantity: clearMedicine
+        ? null
+        : (suggestedConvertedQuantity ?? this.suggestedConvertedQuantity),
+    conversionNotice:
+        clearMedicine ? null : (conversionNotice ?? this.conversionNotice),
   );
 
   factory PrescriptionItem.fromJson(Map<String, dynamic> json) {
@@ -658,6 +772,20 @@ class PrescriptionItem {
           json['sale_classification']?.toString() ?? 'UNKNOWN',
       onlineSaleAllowed: json['online_sale_allowed'] == true ||
           json['online_sale_allowed'] == 1,
+      unitMismatch:
+          json['unit_mismatch'] == true || json['unit_mismatch'] == 1,
+      unitWarning: json['unit_warning']?.toString(),
+      suggestionNotice: json['suggestion_notice']?.toString(),
+      packagingSpec: json['packaging_spec']?.toString(),
+      unitsPerPack: json['units_per_pack'] == null
+          ? null
+          : _asInt(json['units_per_pack']),
+      blistersPerPack: json['blisters_per_pack'] == null
+          ? null
+          : _asInt(json['blisters_per_pack']),
+      suggestedConvertedQuantity: json['suggested_converted_quantity'] == null
+          ? null
+          : _asInt(json['suggested_converted_quantity']),
     );
   }
 }

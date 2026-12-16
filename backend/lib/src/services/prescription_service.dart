@@ -39,6 +39,13 @@ class PrescriptionItemResult {
     this.warnings = const [],
     this.saleClassification = 'UNKNOWN',
     this.onlineSaleAllowed = false,
+    this.unitMismatch = false,
+    this.unitWarning,
+    this.suggestionNotice,
+    this.packagingSpec,
+    this.unitsPerPack,
+    this.blistersPerPack,
+    this.suggestedConvertedQuantity,
   });
 
   final int id;
@@ -62,6 +69,13 @@ class PrescriptionItemResult {
   final List<String> warnings;
   final String saleClassification;
   final bool onlineSaleAllowed;
+  final bool unitMismatch;
+  final String? unitWarning;
+  final String? suggestionNotice;
+  final String? packagingSpec;
+  final int? unitsPerPack;
+  final int? blistersPerPack;
+  final int? suggestedConvertedQuantity;
 
   /// Sản phẩm tương tự khi không khớp chính xác (mục 12).
   final List<MatchCandidate> suggestions;
@@ -103,6 +117,13 @@ class PrescriptionItemResult {
     'warnings': warnings,
     'sale_classification': saleClassification,
     'online_sale_allowed': onlineSaleAllowed,
+    'unit_mismatch': unitMismatch,
+    'unit_warning': unitWarning,
+    'suggestion_notice': suggestionNotice,
+    'packaging_spec': packagingSpec,
+    'units_per_pack': unitsPerPack,
+    'blisters_per_pack': blistersPerPack,
+    'suggested_converted_quantity': suggestedConvertedQuantity,
   };
 }
 
@@ -256,10 +277,16 @@ class PrescriptionService {
               strength: detected.strength,
               unit: detected.unit,
               dosageForm: detected.dosageForm,
+              detectedQuantity: detected.quantity,
             );
+      final hasUnitMismatch = match.candidate?.unitMismatch == true;
       final itemStatus = match.candidate == null
           ? PrescriptionItemStatus.notFound
-          : PrescriptionItemStatus.fromMatchValue(match.status.value);
+          : hasUnitMismatch
+              ? PrescriptionItemStatus.partialMatch
+              : PrescriptionItemStatus.fromMatchValue(match.status.value);
+      final assignedMedicineId =
+          hasUnitMismatch ? null : match.candidate?.medicineId;
 
       await _db.query(
         '''
@@ -274,7 +301,7 @@ class PrescriptionService {
           prescriptionId,
           detected.name,
           detected.quantity,
-          match.candidate?.medicineId,
+          assignedMedicineId,
           match.candidate?.score,
           null,
           itemStatus.value,
@@ -308,126 +335,312 @@ class PrescriptionService {
     );
   }
 
-  /// Bước 6-7 (mục 54): tìm và tính match_score cho tên AI đọc được.
+  /// Bước 6-7 (mục 54): tìm ứng viên SQL chịu nhiễu OCR, chấm điểm trực tiếp,
+  /// kiểm tra lệch nhóm đơn vị và gợi ý tương tự theo thành phần hoạt chất.
   Future<MatchResult> _matchMedicine(
     String detectedName, {
     String? strength,
     String? unit,
     String? dosageForm,
+    int? detectedQuantity,
+    SqlExecutor? executor,
   }) async {
-    const candidateLimit = 5;
+    final rows = await _loadCandidates(detectedName, executor: executor);
+    return rankCandidates(
+      detectedName,
+      rows,
+      strength: strength,
+      unit: unit,
+      dosageForm: dosageForm,
+      detectedQuantity: detectedQuantity,
+    );
+  }
 
-    // Ứng viên rộng: tên, hoạt chất, hãng. Sau đó backend tự chấm điểm —
-    // AI không bao giờ tự quyết định thuốc nào sẽ bán (mục 10).
-    final keyword = '%${_matcher.normalize(detectedName)}%';
-    final likeResult = await _db.query(
-      '''
+  Future<List<Map<String, dynamic>>> _loadCandidates(
+    String detectedName, {
+    SqlExecutor? executor,
+  }) async {
+    final exec = executor ?? _db;
+    const baseSelect = '''
       SELECT m.id, m.name, m.generic_name, m.brand_name, m.dosage,
-             m.unit, m.dosage_form, m.sale_classification, m.online_sale_allowed,
+             m.unit, m.packaging_spec, m.units_per_pack, m.blisters_per_pack,
+             m.dosage_form, m.sale_classification, m.online_sale_allowed,
              m.price, COALESCE(i.quantity, 0) AS stock
       FROM medicines m
       LEFT JOIN inventory i ON i.medicine_id = m.id
       WHERE m.is_active = 1
-        AND (m.search_key LIKE ? OR LOWER(m.name) LIKE ?)
-      LIMIT 50
-      ''',
-      [keyword, keyword],
+    ''';
+
+    final countResult = await exec.query(
+      'SELECT COUNT(*) AS total FROM medicines WHERE is_active = 1',
     );
+    final totalActive =
+        (countResult.firstRow?['total'] as num?)?.toInt() ?? 0;
 
-    // Nếu tên khớp ít, mở rộng tìm theo hoạt chất.
-    var candidates = likeResult.rowMaps.toList();
-
-    if (candidates.isEmpty) {
-      final generic = _extractGeneric(detectedName);
-      if (generic.isNotEmpty) {
-        final genericResult = await _db.query(
-          '''
-          SELECT m.id, m.name, m.generic_name, m.brand_name, m.dosage,
-                 m.unit, m.dosage_form, m.sale_classification, m.online_sale_allowed,
-                 m.price, COALESCE(i.quantity, 0) AS stock
-          FROM medicines m
-          LEFT JOIN inventory i ON i.medicine_id = m.id
-          WHERE m.is_active = 1 AND LOWER(m.generic_name) LIKE ?
-          LIMIT 50
-          ''',
-          ['%$generic%'],
-        );
-        candidates = genericResult.rowMaps.toList();
-      }
+    // Nếu danh mục nhỏ (<= 500 thuốc đang bán), lấy toàn bộ để tránh rớt ứng viên
+    // khi OCR đọc nhầm ký tự (+ thành %) hoặc dùng tên hoạt chất tiếng Anh/Việt.
+    if (totalActive > 0 && totalActive <= 500) {
+      final allResult = await exec.query('$baseSelect ORDER BY m.id ASC');
+      return allResult.rowMaps.toList();
     }
 
-    final scored = <MatchCandidate>[];
-    for (final row in candidates) {
-      if (strength != null &&
-          strength.isNotEmpty &&
-          _matcher.normalize(strength) !=
-              _matcher.normalize((row['dosage'] ?? '').toString())) {
-        continue;
-      }
-      if (unit != null &&
-          unit.isNotEmpty &&
-          _matcher.normalize(unit) !=
-              _matcher.normalize((row['unit'] ?? '').toString())) {
-        continue;
-      }
-      if (dosageForm != null &&
-          dosageForm.isNotEmpty &&
-          _matcher.normalize(dosageForm) !=
-              _matcher.normalize((row['dosage_form'] ?? '').toString())) {
-        continue;
-      }
+    final terms = _matcher.expandSearchTerms(detectedName);
+    if (terms.isEmpty) return const [];
+
+    final limitedTerms = terms.take(10).toList();
+    final whereClauses = <String>[];
+    final params = <Object?>[];
+    for (final term in limitedTerms) {
+      final pattern = '%$term%';
+      whereClauses.add(
+        '(m.search_key LIKE ? OR LOWER(m.name) LIKE ? '
+        'OR LOWER(m.generic_name) LIKE ? OR LOWER(m.brand_name) LIKE ?)',
+      );
+      params.addAll([pattern, pattern, pattern, pattern]);
+    }
+
+    final keywordResult = await exec.query(
+      '''
+      $baseSelect
+        AND (${whereClauses.join(' OR ')})
+      LIMIT 200
+      ''',
+      params,
+    );
+    return keywordResult.rowMaps.toList();
+  }
+
+  /// Chấm điểm danh sách thuốc ứng viên cho một dòng thuốc trên đơn (thuần tính toán).
+  MatchResult rankCandidates(
+    String detectedName,
+    List<Map<String, dynamic>> rows, {
+    String? strength,
+    String? unit,
+    String? dosageForm,
+    int? detectedQuantity,
+  }) {
+    const candidateLimit = 5;
+    if (rows.isEmpty || detectedName.trim().isEmpty) {
+      return const MatchResult(status: MatchStatus.notFound);
+    }
+
+    final queryIngredients = _matcher.extractIngredients(detectedName);
+    final directScored = <MatchCandidate>[];
+    final ingredientMatches =
+        <({MatchCandidate candidate, IngredientComparison comp})>[];
+
+    final normStrength = strength != null && strength.trim().isNotEmpty
+        ? _matcher.normalize(strength)
+        : '';
+    final normForm = dosageForm != null && dosageForm.trim().isNotEmpty
+        ? _matcher.normalize(dosageForm)
+        : '';
+
+    for (final row in rows) {
+      final medicineId = row['id'] as int;
       final name = row['name'] as String;
       final generic = row['generic_name'] as String?;
       final brand = row['brand_name'] as String?;
+      final dosage = row['dosage'] as String?;
+      final dbUnit = row['unit'] as String?;
+      final packagingSpec = row['packaging_spec'] as String?;
+      final unitsPerPack = (row['units_per_pack'] as num?)?.toInt();
+      final blistersPerPack = (row['blisters_per_pack'] as num?)?.toInt();
+      final dbForm = row['dosage_form'] as String?;
+      final price = (row['price'] as num?)?.toDouble() ?? 0;
+      final stock = (row['stock'] as int?) ?? 0;
+      final saleClassification =
+          (row['sale_classification'] as String?) ?? 'UNKNOWN';
+      final onlineSaleAllowed =
+          ((row['online_sale_allowed'] as num?)?.toInt() ?? 0) == 1;
 
-      // Điểm tổng hợp có trọng số, ưu tiên hoạt chất + liều vì đó là
-      // thông tin quyết định cùng hay không phải cùng một thuốc.
+      final candidateGenericIngs = _matcher.extractIngredients(generic);
+      final candidateIngredients = candidateGenericIngs.isNotEmpty
+          ? candidateGenericIngs
+          : _matcher.extractIngredients(name);
+      final ingredientComp = _matcher.compareIngredients(
+        queryIngredients,
+        candidateIngredients,
+      );
+
+      final unitMismatch = _matcher.isUnitMismatch(unit, dbUnit);
+      final unitWarning = unitMismatch
+          ? _matcher.buildUnitMismatchWarning(unit!, dbUnit!)
+          : null;
+      final suggestedConvertedQuantity = unitMismatch
+          ? _matcher.computeSuggestedConvertedQuantity(
+              detectedQuantity: detectedQuantity,
+              detectedUnit: unit,
+              dbUnit: dbUnit,
+              unitsPerPack: unitsPerPack,
+              blistersPerPack: blistersPerPack,
+            )
+          : null;
+
       final nameScore = _matcher.score(detectedName, name);
-      final genericScore = _matcher.genericScore(detectedName, generic);
+      var genericScore = _matcher.genericScore(detectedName, generic);
+      if (ingredientComp != null) {
+        final ingScore = ingredientComp.isSame ? 1.0 : ingredientComp.ratio;
+        if (ingScore > genericScore) genericScore = ingScore;
+      }
       final brandScore = _matcher.brandScore(detectedName, brand);
-      final dosageScore = _dosageScore(detectedName, row['dosage'] as String?);
+      final dosageScore = _dosageScore(
+        normStrength.isNotEmpty ? '$detectedName $strength' : detectedName,
+        dosage,
+      );
 
       final weighted =
           (genericScore * 0.35) +
           (nameScore * 0.30) +
           (dosageScore * 0.20) +
           (brandScore * 0.15);
-      // Khi tên thuốc trên đơn khớp trực tiếp tên thuốc trong kho (>= 0.90) và
-      // đã qua bộ lọc hàm lượng + đơn vị bán ở trên, không bị hạ điểm vì thiếu
-      // tên hãng (brand) hay hoạt chất tiếng Anh in kèm trên đơn.
-      final total =
-          nameScore >= 0.90 && nameScore > weighted ? nameScore : weighted;
+      // Khi tên thuốc trên đơn khớp trực tiếp tốt (>= 0.85), ưu tiên nameScore
+      // để không bị hạ điểm do khác ngôn ngữ tên hoạt chất/hãng.
+      var total =
+          nameScore >= 0.85 && nameScore > weighted ? nameScore : weighted;
 
-      scored.add(
+      // Ngăn thuốc thiếu hoạt chất (ví dụ đơn kê E+C+D nhưng kho chỉ có E+C)
+      // bị auto-match qua substring check.
+      if (ingredientComp != null &&
+          !ingredientComp.isSame &&
+          queryIngredients.length != candidateIngredients.length &&
+          total >= kPartialMatchThreshold) {
+        total = 0.65;
+      }
+
+      // Hàm lượng hoặc dạng bào chế khác rõ rệt -> hạ về ngưỡng cần user kiểm tra.
+      if (normStrength.isNotEmpty) {
+        final normDbDosage = _matcher.normalize(dosage ?? '');
+        if (normDbDosage.isNotEmpty &&
+            normStrength != normDbDosage &&
+            !normDbDosage.contains(normStrength) &&
+            !normStrength.contains(normDbDosage) &&
+            total > 0.78) {
+          total = 0.78;
+        }
+      }
+      if (normForm.isNotEmpty) {
+        final normDbForm = _matcher.normalize(dbForm ?? '');
+        if (normDbForm.isNotEmpty &&
+            normForm != normDbForm &&
+            total > 0.84) {
+          total = 0.84;
+        }
+      }
+
+      final roundedDirect =
+          double.parse(total.clamp(0.0, 1.0).toStringAsFixed(4));
+
+      directScored.add(
         MatchCandidate(
-          medicineId: row['id'] as int,
+          medicineId: medicineId,
           name: name,
           genericName: generic,
           brandName: brand,
-          dosage: row['dosage'] as String?,
-          score: double.parse(total.clamp(0.0, 1.0).toStringAsFixed(4)),
-          price: (row['price'] as num?)?.toDouble() ?? 0,
-          stock: (row['stock'] as int?) ?? 0,
-          saleClassification:
-              (row['sale_classification'] as String?) ?? 'UNKNOWN',
-          onlineSaleAllowed:
-              ((row['online_sale_allowed'] as num?)?.toInt() ?? 0) == 1,
+          dosage: dosage,
+          unit: dbUnit,
+          packagingSpec: packagingSpec,
+          unitsPerPack: unitsPerPack,
+          blistersPerPack: blistersPerPack,
+          score: roundedDirect,
+          price: price,
+          stock: stock,
+          saleClassification: saleClassification,
+          onlineSaleAllowed: onlineSaleAllowed,
+          unitMismatch: unitMismatch,
+          unitWarning: unitWarning,
+          suggestedConvertedQuantity: suggestedConvertedQuantity,
         ),
+      );
+
+      if (ingredientComp != null) {
+        ingredientMatches.add((
+          comp: ingredientComp,
+          candidate: MatchCandidate(
+            medicineId: medicineId,
+            name: name,
+            genericName: generic,
+            brandName: brand,
+            dosage: dosage,
+            unit: dbUnit,
+            packagingSpec: packagingSpec,
+            unitsPerPack: unitsPerPack,
+            blistersPerPack: blistersPerPack,
+            score: double.parse(
+              ingredientComp.ratio.clamp(0.0, 1.0).toStringAsFixed(4),
+            ),
+            price: price,
+            stock: stock,
+            saleClassification: saleClassification,
+            onlineSaleAllowed: onlineSaleAllowed,
+            matchType: ingredientComp.matchType,
+            matchLabel: ingredientComp.label,
+            matchedIngredientsCount: ingredientComp.overlapCount,
+            totalIngredientsCount: ingredientComp.unionCount,
+            unitMismatch: unitMismatch,
+            unitWarning: unitWarning,
+            suggestedConvertedQuantity: suggestedConvertedQuantity,
+            safetyNotice: kIngredientSafetyNotice,
+          ),
+        ));
+      }
+    }
+
+    directScored.sort((a, b) => b.score.compareTo(a.score));
+    ingredientMatches.sort((a, b) {
+      if (a.comp.isSame != b.comp.isSame) {
+        return a.comp.isSame ? -1 : 1;
+      }
+      final ratioCmp = b.comp.ratio.compareTo(a.comp.ratio);
+      if (ratioCmp != 0) return ratioCmp;
+      final overlapCmp = b.comp.overlapCount.compareTo(a.comp.overlapCount);
+      if (overlapCmp != 0) return overlapCmp;
+      final stockA = a.candidate.stock > 0 ? 1 : 0;
+      final stockB = b.candidate.stock > 0 ? 1 : 0;
+      if (stockA != stockB) return stockB - stockA;
+      return b.candidate.score.compareTo(a.candidate.score);
+    });
+
+    final bestDirect = directScored.first;
+    if (bestDirect.score >= kPartialMatchThreshold) {
+      final alternatives = <MatchCandidate>[];
+      final seenIds = <int>{bestDirect.medicineId};
+      for (final candidate in directScored.skip(1)) {
+        if (alternatives.length >= candidateLimit - 1) break;
+        if (candidate.score < 0.45) continue;
+        if (seenIds.add(candidate.medicineId)) {
+          alternatives.add(candidate);
+        }
+      }
+      for (final ing in ingredientMatches) {
+        if (alternatives.length >= candidateLimit - 1) break;
+        if (seenIds.add(ing.candidate.medicineId)) {
+          alternatives.add(ing.candidate);
+        }
+      }
+      final status = bestDirect.unitMismatch
+          ? MatchStatus.partialMatch
+          : _matcher.classify(bestDirect.score);
+      return MatchResult(
+        candidate: bestDirect,
+        status: status,
+        alternatives: alternatives,
       );
     }
 
-    scored.sort((a, b) => b.score.compareTo(a.score));
-
-    if (scored.isEmpty) {
-      return const MatchResult(status: MatchStatus.notFound);
+    if (ingredientMatches.isNotEmpty) {
+      final suggestions = ingredientMatches
+          .take(candidateLimit)
+          .map((e) => e.candidate)
+          .toList(growable: false);
+      return MatchResult(
+        status: MatchStatus.notFound,
+        candidate: null,
+        alternatives: suggestions,
+      );
     }
 
-    final best = scored.first;
-    return MatchResult(
-      candidate: best,
-      status: _matcher.classify(best.score),
-      alternatives: scored.skip(1).take(candidateLimit).toList(),
-    );
+    return const MatchResult(status: MatchStatus.notFound);
   }
 
   /// Lấy chi tiết đơn thuốc kèm các dòng đã khớp.
@@ -508,6 +721,7 @@ class PrescriptionService {
              pi.raw_text, pi.detected_strength, pi.detected_unit,
              pi.detected_form, pi.bbox_json, pi.warnings_json,
              m.name AS medicine_name, m.price, m.unit, m.image_url,
+             m.packaging_spec, m.units_per_pack, m.blisters_per_pack,
              m.sale_classification, m.online_sale_allowed,
              COALESCE(i.quantity, 0) AS stock
       FROM prescription_items pi
@@ -553,16 +767,84 @@ class PrescriptionService {
             (map['sale_classification'] as String?) ?? 'UNKNOWN',
         onlineSaleAllowed:
             ((map['online_sale_allowed'] as num?)?.toInt() ?? 0) == 1,
+        packagingSpec: map['packaging_spec'] as String?,
+        unitsPerPack: (map['units_per_pack'] as num?)?.toInt(),
+        blistersPerPack: (map['blisters_per_pack'] as num?)?.toInt(),
       );
+
+      final itemUnitMismatch =
+          item.medicineId != null &&
+          _matcher.isUnitMismatch(item.detectedUnit, item.unit);
+      final itemUnitWarning = itemUnitMismatch
+          ? _matcher.buildUnitMismatchWarning(item.detectedUnit!, item.unit!)
+          : null;
+      final itemSuggestedConvertedQty = itemUnitMismatch
+          ? _matcher.computeSuggestedConvertedQuantity(
+              detectedQuantity: item.detectedQuantity,
+              detectedUnit: item.detectedUnit,
+              dbUnit: item.unit,
+              unitsPerPack: item.unitsPerPack,
+              blistersPerPack: item.blistersPerPack,
+            )
+          : null;
 
       // Dòng chưa khớp được -> gợi ý sản phẩm tương tự cho user chọn
       // (mục 12: "Sản phẩm tương tự").
       if (item.isMatched || item.isRejected) {
-        items.add(item);
+        items.add(
+          PrescriptionItemResult(
+            id: item.id,
+            detectedName: item.detectedName,
+            detectedQuantity: item.detectedQuantity,
+            confirmedQuantity: item.confirmedQuantity,
+            status: item.status,
+            medicineId: item.medicineId,
+            medicineName: item.medicineName,
+            price: item.price,
+            stock: item.stock,
+            unit: item.unit,
+            imageUrl: item.imageUrl,
+            matchScore: item.matchScore,
+            rawText: item.rawText,
+            detectedStrength: item.detectedStrength,
+            detectedUnit: item.detectedUnit,
+            detectedForm: item.detectedForm,
+            bbox: item.bbox,
+            warnings: item.warnings,
+            saleClassification: item.saleClassification,
+            onlineSaleAllowed: item.onlineSaleAllowed,
+            unitMismatch: itemUnitMismatch,
+            unitWarning: itemUnitWarning,
+            packagingSpec: item.packagingSpec,
+            unitsPerPack: item.unitsPerPack,
+            blistersPerPack: item.blistersPerPack,
+            suggestedConvertedQuantity: itemSuggestedConvertedQty,
+          ),
+        );
         continue;
       }
 
-      final match = await _matchMedicine(detectedName);
+      final match = await _matchMedicine(
+        detectedName,
+        strength: item.detectedStrength,
+        unit: item.detectedUnit,
+        dosageForm: item.detectedForm,
+        detectedQuantity: item.detectedQuantity,
+      );
+      final suggestions = <MatchCandidate>[
+        if (match.candidate != null) match.candidate!,
+        ...match.alternatives,
+      ].take(5).toList(growable: false);
+      final hasIngredientSuggestion = suggestions.any(
+        (s) =>
+            s.matchType == 'SAME_INGREDIENT' ||
+            s.matchType == 'PARTIAL_INGREDIENT',
+      );
+      final effectiveUnitMismatch =
+          itemUnitMismatch || (match.candidate?.unitMismatch == true);
+      final effectiveUnitWarning =
+          itemUnitWarning ?? match.candidate?.unitWarning;
+
       items.add(
         PrescriptionItemResult(
           id: item.id,
@@ -585,10 +867,18 @@ class PrescriptionService {
           warnings: item.warnings,
           saleClassification: item.saleClassification,
           onlineSaleAllowed: item.onlineSaleAllowed,
-          suggestions: [
-            if (match.candidate != null) match.candidate!,
-            ...match.alternatives,
-          ],
+          unitMismatch: effectiveUnitMismatch,
+          unitWarning: effectiveUnitWarning,
+          packagingSpec: item.packagingSpec ?? match.candidate?.packagingSpec,
+          unitsPerPack: item.unitsPerPack ?? match.candidate?.unitsPerPack,
+          blistersPerPack:
+              item.blistersPerPack ?? match.candidate?.blistersPerPack,
+          suggestedConvertedQuantity: itemSuggestedConvertedQty ??
+              match.candidate?.suggestedConvertedQuantity,
+          suggestionNotice: hasIngredientSuggestion
+              ? kIngredientSafetyNotice
+              : null,
+          suggestions: suggestions,
         ),
       );
     }
@@ -631,8 +921,8 @@ class PrescriptionService {
         );
       }
       final ownedItems = await tx.query(
-        '''SELECT id, detected_name, detected_strength, detected_unit,
-                  detected_form FROM prescription_items
+        '''SELECT id, medicine_id, detected_name, detected_strength,
+                  detected_unit, detected_form FROM prescription_items
            WHERE prescription_id = ? FOR UPDATE''',
         [prescriptionId],
       );
@@ -667,7 +957,7 @@ class PrescriptionService {
           throw AppException.badRequest('Số lượng phải lớn hơn 0');
         }
         final medicine = await tx.query(
-          'SELECT id, name, dosage, unit, dosage_form, is_active FROM medicines WHERE id = ?',
+          'SELECT id, name, generic_name, dosage, unit, dosage_form, is_active FROM medicines WHERE id = ?',
           [input.medicineId],
         );
         if (medicine.isEmpty) {
@@ -682,29 +972,50 @@ class PrescriptionService {
         final source = sourceById[input.itemId]!;
         final product = medicine.first;
         final sourceName = (source['detected_name'] ?? '').toString().trim();
-        if (sourceName.isEmpty ||
-            _matcher.score(sourceName, (product['name'] ?? '').toString()) <
-                0.70) {
+        final existingMedicineId = source['medicine_id'] as int?;
+        final nameMatches = sourceName.isNotEmpty &&
+            _matcher.score(sourceName, (product['name'] ?? '').toString()) >=
+                kPartialMatchThreshold;
+
+        var allowed =
+            existingMedicineId == input.medicineId || nameMatches;
+        if (!allowed && sourceName.isNotEmpty) {
+          final sourceIngredients = _matcher.extractIngredients(sourceName);
+          final productGenericIngs = _matcher.extractIngredients(
+            product['generic_name'] as String?,
+          );
+          final productIngredients = productGenericIngs.isNotEmpty
+              ? productGenericIngs
+              : _matcher.extractIngredients(
+                  (product['name'] ?? '').toString(),
+                );
+          if (_matcher.compareIngredients(
+                sourceIngredients,
+                productIngredients,
+              ) !=
+              null) {
+            allowed = true;
+          }
+        }
+        if (!allowed && sourceName.isNotEmpty) {
+          final match = await _matchMedicine(
+            sourceName,
+            strength: source['detected_strength']?.toString(),
+            unit: source['detected_unit']?.toString(),
+            dosageForm: source['detected_form']?.toString(),
+            executor: tx,
+          );
+          final candidateIds = <int>{
+            if (match.candidate != null) match.candidate!.medicineId,
+            ...match.alternatives.map((c) => c.medicineId),
+          };
+          allowed = candidateIds.contains(input.medicineId);
+        }
+        if (!allowed) {
           throw AppException.conflict(
-            'Sản phẩm được chọn không khớp tên thuốc trên đơn',
+            'Sản phẩm được chọn không khớp tên thuốc hoặc hoạt chất trên đơn',
             code: 'MEDICINE_IDENTITY_MISMATCH',
           );
-        }
-        for (final pair in [
-          (source['detected_strength'], product['dosage']),
-          (source['detected_unit'], product['unit']),
-          (source['detected_form'], product['dosage_form']),
-        ]) {
-          final detected = pair.$1?.toString().trim();
-          if (detected != null &&
-              detected.isNotEmpty &&
-              _matcher.normalize(detected) !=
-                  _matcher.normalize(pair.$2?.toString() ?? '')) {
-            throw AppException.conflict(
-              'Hàm lượng, dạng bào chế hoặc đơn vị không khớp',
-              code: 'MEDICINE_DETAILS_MISMATCH',
-            );
-          }
         }
         await tx.query(
           'UPDATE prescription_items SET medicine_id = ?, confirmed_quantity = ?, status = ? WHERE id = ? AND prescription_id = ?',
@@ -904,24 +1215,6 @@ class PrescriptionService {
     }
     final base = Directory.current.path;
     return '$base/$imageUrl';
-  }
-
-  /// Cắt phần liều/dosage ra khỏi chuỗi để tìm hoạt chất.
-  String _extractGeneric(String detected) {
-    // Chuẩn hoá trước, không thì "Paracetamol500mg" là MỘT token duy nhất vì
-    // OCR dính chữ, bị bộ lọc đơn vị liều loại sạch và còn rỗng — thuốc có
-    // thật trong danh mục cũng không tìm được.
-    final tokens = _matcher.normalize(detected).split(RegExp(r'\s+'));
-    final filtered = tokens.where((t) {
-      final lower = t.toLowerCase();
-      return !lower.endsWith('mg') &&
-          !lower.endsWith('g') &&
-          !lower.endsWith('ml') &&
-          !lower.endsWith('iu') &&
-          !lower.endsWith('mcg') &&
-          !lower.endsWith('mcg/ml');
-    });
-    return filtered.join(' ').trim();
   }
 
   /// So liều: nếu cả hai có cùng đơn vị và cùng giá trị -> điểm 1.

@@ -7,6 +7,7 @@ library;
 import 'dart:typed_data';
 
 import '../../core/api/api_client.dart';
+import '../../core/config/app_config.dart';
 import '../models/models.dart';
 
 class MedicineApi {
@@ -450,6 +451,40 @@ class AdminApi {
     return (items: items, total: _parseTotal(raw['meta']) ?? items.length);
   }
 
+  Future<({List<Medicine> items, int total})> listInventory({
+    String? search,
+    int page = 1,
+  }) async {
+    final raw = await _client.getRaw(
+      '/admin/inventory',
+      query: {'search': search, 'page': page, 'limit': 50},
+      authenticated: true,
+    );
+    final items = _parseList(raw['data'], Medicine.fromJson);
+    return (items: items, total: _parseTotal(raw['meta']) ?? items.length);
+  }
+
+  Future<String> uploadMedicineImage({
+    required Uint8List bytes,
+    required String filename,
+  }) async {
+    final raw = await _client.uploadMultipartImage(
+      path: '/admin/medicines/upload-image',
+      fieldName: 'image',
+      bytes: bytes,
+      filename: filename,
+      timeout: AppConfig.requestTimeout,
+    );
+    final data = raw['data'];
+    final path = (data is Map ? data['image_url'] : raw['image_url'])
+        ?.toString()
+        .trim();
+    if (path == null || path.isEmpty) {
+      throw ApiException('Máy chủ không trả về đường dẫn ảnh sản phẩm');
+    }
+    return path;
+  }
+
   Future<List<MedicineCategory>> listCategories() async {
     final data = await _client.get('/categories', authenticated: true);
     return _parseList(data, MedicineCategory.fromJson);
@@ -457,8 +492,12 @@ class AdminApi {
 
   Future<Medicine> saveMedicine(Map<String, dynamic> body, {int? id}) async {
     final data = id == null
-        ? await _client.post('/medicines', body: body, authenticated: true)
-        : await _client.put('/medicines/$id', body: body, authenticated: true);
+        ? await _client.post('/admin/medicines', body: body, authenticated: true)
+        : await _client.patch(
+            '/admin/medicines/$id',
+            body: body,
+            authenticated: true,
+          );
     return Medicine.fromJson(data);
   }
 
@@ -529,6 +568,9 @@ class AdminApi {
     return Medicine(
       id: _asInt(data['medicine_id'], fallback: medicineId),
       name: data['medicine_name']?.toString() ?? '',
+      unit: data['unit']?.toString() ?? 'Hộp',
+      packagingSpec: data['packaging_spec']?.toString(),
+      imageUrl: AppConfig.resolveImageUrl(data['image_url']?.toString()),
       price: 0,
       stock: _asInt(data['quantity']),
     );
@@ -542,11 +584,15 @@ class AdminApi {
     String? brandName,
     String? dosage,
     String unit = 'Hộp',
+    String? packagingSpec,
+    int? unitsPerPack,
+    int? blistersPerPack,
+    String? imageUrl,
     String? description,
     int stock = 0,
   }) async {
     final data = await _client.post(
-      '/medicines',
+      '/admin/medicines',
       body: {
         'name': name,
         'price': price,
@@ -555,6 +601,10 @@ class AdminApi {
         'brand_name': brandName,
         'dosage': dosage,
         'unit': unit,
+        if (packagingSpec != null) 'packaging_spec': packagingSpec,
+        if (unitsPerPack != null) 'units_per_pack': unitsPerPack,
+        if (blistersPerPack != null) 'blisters_per_pack': blistersPerPack,
+        if (imageUrl != null) 'image_url': imageUrl,
         'description': description,
         'stock': stock,
       },

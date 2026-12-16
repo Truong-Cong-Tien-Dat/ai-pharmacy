@@ -1234,7 +1234,13 @@ class OrderService {
 
   Future<List<OrderItem>> _itemsOf(SqlExecutor executor, int orderId) async {
     final result = await executor.query(
-      'SELECT * FROM order_items WHERE order_id = ? ORDER BY id ASC',
+      '''
+      SELECT oi.*, m.image_url AS image_url
+      FROM order_items oi
+      LEFT JOIN medicines m ON oi.medicine_id = m.id
+      WHERE oi.order_id = ?
+      ORDER BY oi.id ASC
+      ''',
       [orderId],
     );
     return result.rowMaps.map(OrderItem.fromRow).toList();

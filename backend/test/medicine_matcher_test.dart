@@ -131,4 +131,166 @@ void main() {
           ['paracetamol', 'stella', '500mg']);
     });
   });
+
+  group('extractSearchKeywords & expandSearchTerms (chịu nhiễu OCR)', () {
+    test('loại bỏ ký tự OCR sai như % và từ đơn vị/hướng dẫn', () {
+      expect(
+        matcher.extractSearchKeywords('Canxi % Vitamin D 600mg Viên'),
+        ['canxi', 'vitamin', '600mg'].where((t) => t != '600mg').toList(),
+      );
+    });
+
+    test('mở rộng từ khóa đồng nghĩa Việt - Anh cho truy vấn SQL', () {
+      final terms = matcher.expandSearchTerms('Canxi % Vitamin D');
+      expect(terms, containsAll(['canxi', 'calcium', 'vitamin', 'cholecalciferol']));
+    });
+  });
+
+  group('normalizeUnitGroup & isUnitMismatch', () {
+    test('gom biến thể chai và bình xịt về nhóm đơn vị cơ sở', () {
+      expect(matcher.normalizeUnitGroup('Chai 250ml'), 'Chai');
+      expect(matcher.normalizeUnitGroup('Chai xịt'), 'Chai');
+      expect(matcher.normalizeUnitGroup('Chai 10ml'), 'Chai');
+      expect(matcher.normalizeUnitGroup('Bình xịt'), 'Bình');
+      expect(matcher.normalizeUnitGroup('Vỉ'), 'Vỉ');
+      expect(matcher.normalizeUnitGroup('Hộp'), 'Hộp');
+      expect(matcher.normalizeUnitGroup('Ống'), 'Ống');
+    });
+
+    test('phát hiện lệch đơn vị giữa đơn thuốc và đơn vị bán trong kho', () {
+      expect(matcher.isUnitMismatch('Chai 10ml', 'Chai 250ml'), isFalse);
+      expect(matcher.isUnitMismatch('Vỉ', 'Hộp'), isTrue);
+      expect(matcher.isUnitMismatch('Viên', 'Hộp'), isTrue);
+      expect(matcher.isUnitMismatch('Ống', 'Chai'), isTrue);
+      expect(matcher.isUnitMismatch(null, 'Hộp'), isFalse);
+    });
+  });
+
+  group('extractIngredients & compareIngredients', () {
+    test('phân tách hoạt chất theo +, /, &, , và % lỗi OCR + đồng nghĩa Việt Anh', () {
+      expect(
+        matcher.extractIngredients('Canxi % Vitamin D'),
+        ['canxi', 'vitamin d'],
+      );
+      expect(
+        matcher.extractIngredients('Calcium + Cholecalciferol'),
+        ['canxi', 'vitamin d'],
+      );
+      expect(
+        matcher.extractIngredients('Vitamin C (Acid ascorbic)'),
+        ['vitamin c'],
+      );
+      expect(
+        matcher.extractIngredients('E + C + D'),
+        ['e', 'c', 'd'],
+      );
+    });
+
+    test('gắn nhãn Cùng hoạt chất và Tương tự thành phần (Trùng X/Y hoạt chất)', () {
+      final same = matcher.compareIngredients(
+        matcher.extractIngredients('Calcium + Cholecalciferol'),
+        matcher.extractIngredients('Canxi + Vitamin D'),
+      );
+      expect(same, isNotNull);
+      expect(same!.isSame, isTrue);
+      expect(same.matchType, 'SAME_INGREDIENT');
+      expect(same.label, 'Cùng hoạt chất');
+
+      final partial = matcher.compareIngredients(
+        matcher.extractIngredients('E + C + D'),
+        matcher.extractIngredients('E + C'),
+      );
+      expect(partial, isNotNull);
+      expect(partial!.isSame, isFalse);
+      expect(partial.matchType, 'PARTIAL_INGREDIENT');
+      expect(partial.label, 'Tương tự thành phần (Trùng 2/3 hoạt chất)');
+    });
+  });
+
+  group('computeSuggestedConvertedQuantity (ceil quy đổi quy cách)', () {
+    test('quy đổi Viên hoặc Gói sang Hộp làm tròn lên', () {
+      expect(
+        matcher.computeSuggestedConvertedQuantity(
+          detectedQuantity: 53,
+          detectedUnit: 'Viên',
+          dbUnit: 'Hộp',
+          unitsPerPack: 100,
+          blistersPerPack: 10,
+        ),
+        1,
+      );
+      expect(
+        matcher.computeSuggestedConvertedQuantity(
+          detectedQuantity: 105,
+          detectedUnit: 'Viên',
+          dbUnit: 'Hộp',
+          unitsPerPack: 100,
+          blistersPerPack: 10,
+        ),
+        2,
+      );
+      expect(
+        matcher.computeSuggestedConvertedQuantity(
+          detectedQuantity: 25,
+          detectedUnit: 'Gói',
+          dbUnit: 'Hộp',
+          unitsPerPack: 20,
+        ),
+        2,
+      );
+    });
+
+    test('quy đổi Vỉ sang Hộp làm tròn lên', () {
+      expect(
+        matcher.computeSuggestedConvertedQuantity(
+          detectedQuantity: 6,
+          detectedUnit: 'Vỉ',
+          dbUnit: 'Hộp',
+          unitsPerPack: 30,
+          blistersPerPack: 3,
+        ),
+        2,
+      );
+      expect(
+        matcher.computeSuggestedConvertedQuantity(
+          detectedQuantity: 7,
+          detectedUnit: 'Vỉ',
+          dbUnit: 'Hộp',
+          unitsPerPack: 30,
+          blistersPerPack: 3,
+        ),
+        3,
+      );
+    });
+
+    test('lệch đơn vị không có hệ số trả về 1; cùng đơn vị hoặc null trả về null', () {
+      expect(
+        matcher.computeSuggestedConvertedQuantity(
+          detectedQuantity: 10,
+          detectedUnit: 'Viên',
+          dbUnit: 'Chai',
+          unitsPerPack: null,
+        ),
+        1,
+      );
+      expect(
+        matcher.computeSuggestedConvertedQuantity(
+          detectedQuantity: null,
+          detectedUnit: 'Viên',
+          dbUnit: 'Hộp',
+          unitsPerPack: 100,
+        ),
+        isNull,
+      );
+      expect(
+        matcher.computeSuggestedConvertedQuantity(
+          detectedQuantity: 2,
+          detectedUnit: 'Hộp',
+          dbUnit: 'Hộp',
+          unitsPerPack: 100,
+        ),
+        isNull,
+      );
+    });
+  });
 }

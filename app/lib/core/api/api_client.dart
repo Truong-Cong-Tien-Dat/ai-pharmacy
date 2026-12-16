@@ -144,7 +144,7 @@ class ApiClient {
       _send('DELETE', path, authenticated: authenticated);
 
   // -------------------------------------------------------------------------
-  // Upload ảnh đơn thuốc (mục 34)
+  // Upload ảnh multipart/form-data (đơn thuốc & ảnh sản phẩm)
   // -------------------------------------------------------------------------
 
   /// Gửi ảnh đơn thuốc lên backend dưới dạng `multipart/form-data`.
@@ -154,11 +154,25 @@ class ApiClient {
     required Uint8List bytes,
     required String filename,
     bool authenticated = true,
+  }) => uploadMultipartImage(
+    path: '/prescriptions',
+    fieldName: 'image',
+    bytes: bytes,
+    filename: filename,
+    authenticated: authenticated,
+    timeout: AppConfig.uploadTimeout,
+  );
+
+  /// Gửi file ảnh dưới dạng `multipart/form-data` tới một endpoint backend.
+  Future<Map<String, dynamic>> uploadMultipartImage({
+    required String path,
+    required String fieldName,
+    required Uint8List bytes,
+    required String filename,
+    bool authenticated = true,
+    Duration? timeout,
   }) async {
-    final request = http.MultipartRequest(
-      'POST',
-      _buildUri('/prescriptions'),
-    );
+    final request = http.MultipartRequest('POST', _buildUri(path));
 
     final token = await _tokenStore.getAccessToken();
     if (authenticated && token != null) {
@@ -166,18 +180,18 @@ class ApiClient {
     }
 
     request.files.add(
-      http.MultipartFile.fromBytes('image', bytes, filename: filename),
+      http.MultipartFile.fromBytes(fieldName, bytes, filename: filename),
     );
 
     try {
       final streamed = await _http
           .send(request)
-          .timeout(AppConfig.uploadTimeout);
+          .timeout(timeout ?? AppConfig.uploadTimeout);
       final response = await http.Response.fromStream(streamed);
       return _parseResponse(response);
     } on TimeoutException {
       throw ApiException(
-        'Quá thời gian chờ. AI đang xử lý ảnh, vui lòng thử lại.',
+        'Quá thời gian chờ tải ảnh lên máy chủ, vui lòng thử lại.',
         code: 'TIMEOUT',
       );
     } on SocketException {
@@ -399,6 +413,8 @@ class ApiClient {
       code: 'HTTP_${response.statusCode}',
     );
   }
+
+  Future<String?> getAccessToken() => _tokenStore.getAccessToken();
 
   void close() => _http.close();
 }

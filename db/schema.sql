@@ -72,6 +72,9 @@ CREATE TABLE IF NOT EXISTS medicines (
   brand_name   VARCHAR(120)  NULL,
   dosage       VARCHAR(60)   NULL,
   unit         VARCHAR(30)   NOT NULL DEFAULT 'Hộp',
+  packaging_spec VARCHAR(120) NULL,
+  units_per_pack INT UNSIGNED NULL,
+  blisters_per_pack INT UNSIGNED NULL,
   description  TEXT          NULL,
   -- Lưu DECIMAL(15,2) để giá tiền không bị lệch do số thực.
   price        DECIMAL(15,2) NOT NULL DEFAULT 0,

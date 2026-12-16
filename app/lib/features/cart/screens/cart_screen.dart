@@ -289,34 +289,20 @@ class _CartItemTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
+    return Container(
+      decoration: AppTheme.softCardDecoration(radius: AppTheme.radiusMd),
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(14),
         child: Column(
           children: [
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(
-                  width: 52,
-                  height: 52,
-                  decoration: BoxDecoration(
-                    color: AppTheme.primaryLight,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: item.imageUrl?.isNotEmpty == true
-                      ? ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: Image.network(item.imageUrl!,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => const Icon(
-                                  Icons.medication_rounded,
-                                  color: AppTheme.primary)),
-                        )
-                      : const Icon(
-                          Icons.medication_rounded,
-                          color: AppTheme.primary,
-                        ),
+                MedicineThumbnail(
+                  imageUrl: item.imageUrl,
+                  size: 60,
+                  borderRadius: 14,
+                  padding: 6,
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -385,7 +371,7 @@ class _CartItemTile extends StatelessWidget {
                   const SizedBox(width: 6),
                   Text(
                     'Kho chỉ còn ${item.stock}',
-                    style: const TextStyle(fontSize: 12, color: AppTheme.error),
+                    style: const TextStyle(fontSize: 13, color: AppTheme.error),
                   ),
                 ],
               ),
@@ -464,24 +450,24 @@ class _CartEligibilityNoticeState extends State<_CartEligibilityNotice> {
     final eligibility = _eligibility;
     if (_loading) {
       return const Text('Đang kiểm tra điều kiện mua...',
-          style: TextStyle(fontSize: 12, color: AppTheme.textSecondary));
+          style: TextStyle(fontSize: 13, color: AppTheme.textSecondary));
     }
     if (eligibility == null) {
       return const Text('Chưa kiểm tra được điều kiện mua. Backend sẽ kiểm tra lại.',
-          style: TextStyle(fontSize: 12, color: AppTheme.warning));
+          style: TextStyle(fontSize: 13, color: AppTheme.warning));
     }
     if (!eligibility.canPurchase) {
       return Text(eligibility.message ?? 'Không đủ điều kiện mua trực tuyến',
-          style: const TextStyle(fontSize: 12, color: AppTheme.error));
+          style: const TextStyle(fontSize: 13, color: AppTheme.error));
     }
     if (eligibility.purchaseLimitEnabled) {
       return Text(
         'Giới hạn ${eligibility.maxQuantity} ${eligibility.unit} / ${eligibility.periodDays} ngày · Còn ${eligibility.remainingQuantity} ${eligibility.unit}',
-        style: const TextStyle(fontSize: 12, color: AppTheme.primaryDark),
+        style: const TextStyle(fontSize: 13, color: AppTheme.primaryDark),
       );
     }
     return const Text('Đủ điều kiện mua ở thời điểm kiểm tra',
-        style: TextStyle(fontSize: 12, color: AppTheme.success));
+        style: TextStyle(fontSize: 13, color: AppTheme.success));
   }
 }
 
@@ -520,11 +506,14 @@ class _CartSummaryBar extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: AppTheme.surface,
         border: desktop
-            ? Border.all(color: AppTheme.border)
-            : const Border(top: BorderSide(color: AppTheme.border)),
-        borderRadius: desktop ? BorderRadius.circular(14) : null,
+            ? Border.all(color: AppTheme.cardBorder)
+            : const Border(top: BorderSide(color: AppTheme.navBorder)),
+        borderRadius: desktop
+            ? BorderRadius.circular(AppTheme.radiusMd)
+            : const BorderRadius.vertical(top: Radius.circular(22)),
+        boxShadow: desktop ? AppTheme.softShadow : null,
       ),
       child: SafeArea(
         top: false,
@@ -577,6 +566,9 @@ class _CartSummaryBar extends StatelessWidget {
                 width: double.infinity,
                 child: FilledButton.icon(
                   onPressed: isSubmitting ? null : onCheckout,
+                  style: FilledButton.styleFrom(
+                    shape: const StadiumBorder(),
+                  ),
                   icon: isSubmitting
                       ? const SizedBox(
                           width: 18,
@@ -599,7 +591,7 @@ class _CartSummaryBar extends StatelessWidget {
                 const SizedBox(height: 8),
                 const Text(
                   'Kiểm tra tồn kho và điều kiện mua của từng sản phẩm trước khi tạo đơn.',
-                  style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                  style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
                 ),
               ],
             ],

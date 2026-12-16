@@ -40,7 +40,10 @@ class UploadResult {
   final int size;
 }
 
-/// Lưu file ảnh vào thư mục upload.
+/// Định dạng ảnh sản phẩm thuốc được phép upload (không nhận BMP).
+const Set<String> _medicineAllowedExtensions = {'.jpg', '.jpeg', '.png', '.webp'};
+
+/// Lưu file ảnh đơn thuốc vào thư mục upload.
 ///
 /// [bytes] là nội dung file đã đọc, [filename] là tên file client gửi lên.
 Future<UploadResult> savePrescriptionImage({
@@ -49,6 +52,46 @@ Future<UploadResult> savePrescriptionImage({
   required String uploadDir,
   required int maxBytes,
   required String publicBaseUrl,
+}) => _validateAndWriteImage(
+  bytes: bytes,
+  filename: filename,
+  uploadDir: uploadDir,
+  maxBytes: maxBytes,
+  allowedExtensions: _allowedSignatures.keys.toSet(),
+  allowedMessage: 'Chỉ chấp nhận ảnh JPG, PNG, WEBP hoặc BMP',
+  urlBuilder: (fileName) => '$publicBaseUrl/files/prescriptions/$fileName',
+  pathBuilder: (dir, fileName) => p.join(dir, fileName).replaceAll(r'\', '/'),
+);
+
+/// Lưu file ảnh minh họa sản phẩm thuốc (chấp nhận JPG, JPEG, PNG, WEBP).
+Future<UploadResult> saveMedicineImage({
+  required List<int> bytes,
+  required String filename,
+  required String uploadDir,
+  required int maxBytes,
+  required String publicBaseUrl,
+}) => _validateAndWriteImage(
+  bytes: bytes,
+  filename: filename,
+  uploadDir: uploadDir,
+  maxBytes: maxBytes,
+  filePrefix: 'med_',
+  allowedExtensions: _medicineAllowedExtensions,
+  allowedMessage: 'Chỉ chấp nhận ảnh JPG, JPEG, PNG hoặc WEBP',
+  urlBuilder: (fileName) => '$publicBaseUrl/files/medicines/$fileName',
+  pathBuilder: (_, fileName) => '/files/medicines/$fileName',
+);
+
+Future<UploadResult> _validateAndWriteImage({
+  required List<int> bytes,
+  required String filename,
+  required String uploadDir,
+  required int maxBytes,
+  required Set<String> allowedExtensions,
+  required String allowedMessage,
+  required String Function(String fileName) urlBuilder,
+  required String Function(String uploadDir, String fileName) pathBuilder,
+  String filePrefix = '',
 }) async {
   if (bytes.isEmpty) {
     throw AppException.badRequest(
@@ -66,18 +109,17 @@ Future<UploadResult> savePrescriptionImage({
     );
   }
 
-  // Chỉ dựa vào phần mở rộng sau khi đã kiểm tra magic bytes bên dưới.
   final extension = p
       .extension(filename)
       .toLowerCase()
       .replaceAll('.', '');
-  if (extension.isEmpty || !_allowedSignatures.containsKey('.$extension')) {
+  if (extension.isEmpty || !allowedExtensions.contains('.$extension')) {
     throw AppException.unprocessable(
-      'Chỉ chấp nhận ảnh JPG, PNG, WEBP hoặc BMP',
+      allowedMessage,
       code: 'INVALID_FILE_TYPE',
       details: {
         'received': extension,
-        'allowed': _allowedSignatures.keys.toList(),
+        'allowed': allowedExtensions.toList(),
       },
     );
   }
@@ -89,7 +131,6 @@ Future<UploadResult> savePrescriptionImage({
     );
   }
 
-  // Tên file sinh bằng random để tránh path traversal và ghi đè.
   final directory = Directory(uploadDir);
   if (!await directory.exists()) {
     await directory.create(recursive: true);
@@ -98,17 +139,16 @@ Future<UploadResult> savePrescriptionImage({
   final random = Random.secure();
   final suffix =
       List.generate(8, (_) => random.nextInt(16).toRadixString(16)).join();
-  final fileName = '${DateTime.now().millisecondsSinceEpoch}_$suffix.$extension';
+  final fileName =
+      '$filePrefix${DateTime.now().millisecondsSinceEpoch}_$suffix.$extension';
   final file = File(p.join(uploadDir, fileName));
 
   await file.writeAsBytes(bytes, flush: true);
 
-  final relativePath = p.join(uploadDir, fileName).replaceAll(r'\', '/');
-
   return UploadResult(
-    relativePath: relativePath,
+    relativePath: pathBuilder(uploadDir, fileName),
     absolutePath: file.absolute.path,
-    publicUrl: '$publicBaseUrl/files/prescriptions/$fileName',
+    publicUrl: urlBuilder(fileName),
     size: bytes.length,
   );
 }

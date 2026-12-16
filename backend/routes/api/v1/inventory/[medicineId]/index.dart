@@ -22,6 +22,9 @@ Future<Response> onRequest(RequestContext context, String medicineId) async {
       return okResponse({
         'medicine_id': id,
         'medicine_name': medicine.name,
+        'unit': medicine.unit,
+        'packaging_spec': medicine.packagingSpec,
+        'image_url': medicine.imageUrl,
         'quantity': medicine.stock,
         'in_stock': medicine.stock > 0,
       });
@@ -35,6 +38,9 @@ Future<Response> onRequest(RequestContext context, String medicineId) async {
       return okResponse({
         'medicine_id': id,
         'medicine_name': medicine.name,
+        'unit': medicine.unit,
+        'packaging_spec': medicine.packagingSpec,
+        'image_url': medicine.imageUrl,
         'quantity': updated,
         'in_stock': updated > 0,
       });

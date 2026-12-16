@@ -131,12 +131,15 @@ class _PrescriptionCard extends StatelessWidget {
       _ => StatusBadge.neutral(prescription.statusLabel),
     };
 
-    return Card(
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: Padding(
-          padding: const EdgeInsets.all(14),
+    return Container(
+      decoration: AppTheme.softCardDecoration(radius: AppTheme.radiusMd),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -162,7 +165,7 @@ class _PrescriptionCard extends StatelessWidget {
               Text(
                 formatDateTime(prescription.createdAt),
                 style: const TextStyle(
-                  fontSize: 12,
+                  fontSize: 13.5,
                   color: AppTheme.textSecondary,
                 ),
               ),
@@ -171,15 +174,15 @@ class _PrescriptionCard extends StatelessWidget {
               if (prescription.isFailed)
                 Text(
                   prescription.errorMessage ?? 'Không nhận diện được thuốc',
-                  style: const TextStyle(fontSize: 12, color: AppTheme.error),
+                  style: const TextStyle(fontSize: 13.5, color: AppTheme.error),
                 )
               else ...[
                 Text(
                   '${prescription.items.length} thuốc • '
                   '${prescription.matchedCount}/${prescription.availableCount} có trong kho',
                   style: const TextStyle(
-                    fontSize: 13,
-                    color: AppTheme.textPrimary,
+                    fontSize: 14,
+                    color: AppTheme.textBody,
                   ),
                 ),
                 const SizedBox(height: 6),
@@ -195,6 +198,7 @@ class _PrescriptionCard extends StatelessWidget {
             ],
           ),
         ),
+      ),
       ),
     );
   }

@@ -7,6 +7,8 @@
 ///     sản phẩm tương tự khi AI không khớp chính xác.
 library;
 
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -43,6 +45,69 @@ class ReviewScreen extends StatelessWidget {
 
     final items = provider.reviewItems;
     final alreadyConfirmed = prescription.isConfirmed;
+    final isWide = MediaQuery.sizeOf(context).width >= 960;
+    final imageHeadersFuture = provider.lastUploadedBytes == null &&
+            prescription.imageUrl?.isNotEmpty == true
+        ? provider.previewImageHeaders()
+        : null;
+
+    Widget buildReviewColumnChildren({required EdgeInsets padding}) => ListView(
+          padding: padding,
+          children: [
+            Center(
+              child: StatusBadge.neutral(
+                prescription.prescriptionNo.isEmpty
+                    ? 'Đơn #${prescription.id}'
+                    : '${prescription.prescriptionNo} · ${prescription.statusLabel}',
+              ),
+            ),
+            const SizedBox(height: 18),
+            _SummaryHeader(
+              prescriptionNo: prescription.prescriptionNo,
+              matchedCount: provider.selectableCount,
+              totalCount: items.where((i) => !i.isRejected).length,
+              estimatedTotal: provider.estimatedTotal,
+            ),
+            if (!isWide) ...[
+              const SizedBox(height: 14),
+              _OriginalPrescriptionCard(
+                imageBytes: provider.lastUploadedBytes,
+                imageUrl: prescription.imageUrl,
+                headersFuture: imageHeadersFuture,
+                collapsible: true,
+              ),
+            ],
+            if (provider.hasIneligibleMatchedItems) ...[
+              const SizedBox(height: 12),
+              const _V5EligibilityNotice(),
+            ],
+            if (provider.hasIssues) ...[
+              const SizedBox(height: 12),
+              const _IssueNotice(),
+            ],
+            const SizedBox(height: 18),
+            const Text(
+              'KIỂM TRA TỪNG THUỐC',
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                color: AppTheme.textSecondary,
+                letterSpacing: 0.5,
+              ),
+            ),
+            const SizedBox(height: 10),
+            for (final item in items)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: _PrescriptionItemCard(
+                  item: item,
+                  readOnly: alreadyConfirmed,
+                ),
+              ),
+            const SizedBox(height: 8),
+            const _PrivacyNote(),
+          ],
+        );
 
     return CustomerShell(
       activeTab: CustomerTab.scan,
@@ -55,69 +120,41 @@ class ReviewScreen extends StatelessWidget {
             Expanded(
               child: Center(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 960),
-                  child: ListView(
-                    padding: AppTheme.pagePadding(context)
-                        .copyWith(top: 20, bottom: 12),
-                    children: [
-                      Center(
-                        child: StatusBadge.neutral(
-                          prescription.prescriptionNo.isEmpty
-                              ? 'Đơn #${prescription.id}'
-                              : '${prescription.prescriptionNo} · ${prescription.statusLabel}',
-                        ),
-                      ),
-                      const SizedBox(height: 18),
-                      _SummaryHeader(
-                        prescriptionNo: prescription.prescriptionNo,
-                        matchedCount: provider.selectableCount,
-                        totalCount: items.where((i) => !i.isRejected).length,
-                        estimatedTotal: provider.estimatedTotal,
-                      ),
-                      const SizedBox(height: 10),
-                      const Text(
-                        'Điểm đối chiếu hỗ trợ tìm sản phẩm trong danh mục; không phải độ chính xác OCR hay xác nhận tương đương điều trị. Kiểm tra từng dòng với ảnh đơn gốc.',
-                        style: TextStyle(
-                            color: AppTheme.textSecondary,
-                            fontSize: 12,
-                            height: 1.45),
-                      ),
-
-                      if (provider.hasIneligibleMatchedItems) ...[
-                        const SizedBox(height: 12),
-                        const _V5EligibilityNotice(),
-                      ],
-
-                      if (provider.hasIssues) ...[
-                        const SizedBox(height: 12),
-                        const _IssueNotice(),
-                      ],
-
-                      const SizedBox(height: 16),
-                      const Text(
-                        'KIỂM TRA TỪNG THUỐC',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: AppTheme.textSecondary,
-                          letterSpacing: 0.5,
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-
-                      for (final item in items)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: _PrescriptionItemCard(
-                            item: item,
-                            readOnly: alreadyConfirmed,
-                          ),
-                        ),
-
-                      const SizedBox(height: 8),
-                      const _PrivacyNote(),
-                    ],
+                  constraints: const BoxConstraints(
+                    maxWidth: AppTheme.contentWidth,
                   ),
+                  child: isWide
+                      ? Padding(
+                          padding: AppTheme.pagePadding(context)
+                              .copyWith(top: 20, bottom: 12),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                flex: 38,
+                                child: SingleChildScrollView(
+                                  child: _OriginalPrescriptionCard(
+                                    imageBytes: provider.lastUploadedBytes,
+                                    imageUrl: prescription.imageUrl,
+                                    headersFuture: imageHeadersFuture,
+                                    collapsible: false,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 24),
+                              Expanded(
+                                flex: 62,
+                                child: buildReviewColumnChildren(
+                                  padding: const EdgeInsets.only(bottom: 12),
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      : buildReviewColumnChildren(
+                          padding: AppTheme.pagePadding(context)
+                              .copyWith(top: 18, bottom: 12),
+                        ),
                 ),
               ),
             ),
@@ -132,6 +169,306 @@ class ReviewScreen extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _OriginalPrescriptionCard extends StatefulWidget {
+  const _OriginalPrescriptionCard({
+    this.imageBytes,
+    this.imageUrl,
+    this.headersFuture,
+    required this.collapsible,
+  });
+
+  final Uint8List? imageBytes;
+  final String? imageUrl;
+  final Future<Map<String, String>?>? headersFuture;
+  final bool collapsible;
+
+  @override
+  State<_OriginalPrescriptionCard> createState() =>
+      _OriginalPrescriptionCardState();
+}
+
+class _OriginalPrescriptionCardState extends State<_OriginalPrescriptionCard> {
+  bool _expanded = true;
+
+  bool get _hasImage =>
+      widget.imageBytes != null ||
+      (widget.imageUrl != null && widget.imageUrl!.trim().isNotEmpty);
+
+  void _openFullscreen() {
+    if (!_hasImage) return;
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => Dialog(
+        backgroundColor: const Color(0xFF0F172A),
+        surfaceTintColor: Colors.transparent,
+        insetPadding: const EdgeInsets.all(16),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1000, maxHeight: 760),
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 12, 10, 8),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.description_outlined,
+                      color: Colors.white,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Ảnh đơn thuốc gốc',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                          Text(
+                            'Cuộn hoặc kéo để phóng to và đối chiếu từng dòng thuốc',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: Color(0xFFCBD5E1),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Đóng',
+                      onPressed: () => Navigator.of(dialogContext).pop(),
+                      icon: const Icon(Icons.close_rounded, color: Colors.white),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1, color: Color(0xFF334155)),
+              Expanded(
+                child: InteractiveViewer(
+                  minScale: 0.8,
+                  maxScale: 5.0,
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: _PrescriptionSourceImage(
+                        imageBytes: widget.imageBytes,
+                        imageUrl: widget.imageUrl,
+                        headersFuture: widget.headersFuture,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: AppTheme.softCardDecoration(radius: AppTheme.radiusMd),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: AppTheme.primaryLight,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(
+                  Icons.description_outlined,
+                  size: 19,
+                  color: AppTheme.primary,
+                ),
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text(
+                  'Ảnh đơn thuốc gốc',
+                  style: TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+              ),
+              if (_hasImage)
+                TextButton.icon(
+                  onPressed: _openFullscreen,
+                  style: TextButton.styleFrom(
+                    foregroundColor: AppTheme.primaryDark,
+                    backgroundColor: AppTheme.primaryLight,
+                    shape: const StadiumBorder(),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                  ),
+                  icon: const Icon(Icons.zoom_in_rounded, size: 17),
+                  label: const Text(
+                    'Phóng to',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              if (widget.collapsible) ...[
+                const SizedBox(width: 4),
+                IconButton(
+                  tooltip: _expanded ? 'Thu gọn' : 'Mở rộng',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => setState(() => _expanded = !_expanded),
+                  icon: Icon(
+                    _expanded
+                        ? Icons.keyboard_arrow_up_rounded
+                        : Icons.keyboard_arrow_down_rounded,
+                    color: AppTheme.textSecondary,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          if (!widget.collapsible || _expanded) ...[
+            const SizedBox(height: 12),
+            GestureDetector(
+              onTap: _hasImage ? _openFullscreen : null,
+              child: Container(
+                width: double.infinity,
+                constraints: BoxConstraints(
+                  minHeight: _hasImage ? 180 : 120,
+                  maxHeight: widget.collapsible ? 240 : 480,
+                ),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppTheme.surfaceTint,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppTheme.border),
+                ),
+                child: _hasImage
+                    ? ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: _PrescriptionSourceImage(
+                          imageBytes: widget.imageBytes,
+                          imageUrl: widget.imageUrl,
+                          headersFuture: widget.headersFuture,
+                        ),
+                      )
+                    : const Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.image_not_supported_outlined,
+                              size: 30,
+                              color: AppTheme.textSecondary,
+                            ),
+                            SizedBox(height: 6),
+                            Text(
+                              'Chưa có ảnh đơn thuốc gốc',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                color: AppTheme.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+              ),
+            ),
+            if (_hasImage) ...[
+              const SizedBox(height: 8),
+              const Row(
+                children: [
+                  Icon(
+                    Icons.touch_app_outlined,
+                    size: 15,
+                    color: AppTheme.textSecondary,
+                  ),
+                  SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Nhấn vào ảnh để phóng to và đối chiếu với danh sách thuốc.',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _PrescriptionSourceImage extends StatelessWidget {
+  const _PrescriptionSourceImage({
+    this.imageBytes,
+    this.imageUrl,
+    this.headersFuture,
+  });
+
+  final Uint8List? imageBytes;
+  final String? imageUrl;
+  final Future<Map<String, String>?>? headersFuture;
+
+  @override
+  Widget build(BuildContext context) {
+    if (imageBytes != null) {
+      return Image.memory(
+        imageBytes!,
+        fit: BoxFit.contain,
+      );
+    }
+    final url = imageUrl;
+    if (url == null || url.trim().isEmpty) {
+      return const SizedBox.shrink();
+    }
+    return FutureBuilder<Map<String, String>?>(
+      future: headersFuture,
+      builder: (context, snapshot) {
+        if (headersFuture != null &&
+            snapshot.connectionState != ConnectionState.done) {
+          return const Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: CircularProgressIndicator(strokeWidth: 2.5),
+            ),
+          );
+        }
+        return Image.network(
+          url,
+          headers: snapshot.data,
+          fit: BoxFit.contain,
+          errorBuilder: (_, __, ___) => const Center(
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: Text(
+                'Không tải được ảnh đơn thuốc gốc',
+                style: TextStyle(fontSize: 13.5, color: AppTheme.textSecondary),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -152,10 +489,11 @@ class _SummaryHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: AppTheme.primaryLight,
-        borderRadius: BorderRadius.circular(12),
+        gradient: AppTheme.heroGradient,
+        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+        boxShadow: AppTheme.primaryGlow,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -165,16 +503,16 @@ class _SummaryHeader extends StatelessWidget {
               const Icon(
                 Icons.auto_awesome_rounded,
                 size: 18,
-                color: AppTheme.primaryDark,
+                color: Colors.white,
               ),
               const SizedBox(width: 8),
               const Expanded(
                 child: Text(
                   'AI đã tìm thấy',
                   style: TextStyle(
-                    fontSize: 14,
+                    fontSize: 14.5,
                     fontWeight: FontWeight.w700,
-                    color: AppTheme.primaryDark,
+                    color: Colors.white,
                   ),
                 ),
               ),
@@ -187,9 +525,14 @@ class _SummaryHeader extends StatelessWidget {
                 label: 'Trong kho',
                 value: '$matchedCount/$totalCount',
                 highlight: matchedCount < totalCount,
+                onDark: true,
               ),
-              const SizedBox(width: 24),
-              _Stat(label: 'Tạm tính', value: formatPrice(estimatedTotal)),
+              const SizedBox(width: 28),
+              _Stat(
+                label: 'Tạm tính',
+                value: formatPrice(estimatedTotal),
+                onDark: true,
+              ),
             ],
           ),
         ],
@@ -203,11 +546,13 @@ class _Stat extends StatelessWidget {
     required this.label,
     required this.value,
     this.highlight = false,
+    this.onDark = false,
   });
 
   final String label;
   final String value;
   final bool highlight;
+  final bool onDark;
 
   @override
   Widget build(BuildContext context) {
@@ -216,15 +561,22 @@ class _Stat extends StatelessWidget {
       children: [
         Text(
           label,
-          style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+          style: TextStyle(
+            fontSize: 12,
+            color: onDark
+                ? Colors.white.withValues(alpha: 0.85)
+                : AppTheme.textSecondary,
+          ),
         ),
         const SizedBox(height: 2),
         Text(
           value,
           style: TextStyle(
-            fontSize: 16,
+            fontSize: 17,
             fontWeight: FontWeight.w700,
-            color: highlight ? AppTheme.warning : AppTheme.primaryDark,
+            color: onDark
+                ? (highlight ? const Color(0xFFFEF08A) : Colors.white)
+                : (highlight ? AppTheme.warning : AppTheme.primaryDark),
           ),
         ),
       ],
@@ -253,7 +605,7 @@ class _V5EligibilityNotice extends StatelessWidget {
             child: Text(
               'Đơn có thuốc kê đơn (Rx) hoặc sản phẩm chưa được phép bán trực tuyến. '
               'Bạn vẫn có thể lưu kết quả đối chiếu, hoặc bỏ chọn các dòng đó để tạo đơn cho thuốc không kê đơn đủ điều kiện.',
-              style: TextStyle(fontSize: 12, height: 1.45),
+              style: TextStyle(fontSize: 13.5, height: 1.48, color: AppTheme.textBody),
             ),
           ),
         ],
@@ -348,13 +700,10 @@ class _PrescriptionItemCard extends StatelessWidget {
     }
 
     return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: item.needsChoice ? AppTheme.warning : AppTheme.border,
-          width: item.needsChoice ? 1.5 : 1,
-        ),
+      decoration: AppTheme.softCardDecoration(
+        radius: AppTheme.radiusMd,
+        borderColor: item.needsChoice ? AppTheme.warning : AppTheme.cardBorder,
+        borderWidth: item.needsChoice ? 1.5 : 1.0,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -378,9 +727,9 @@ class _PrescriptionItemCard extends StatelessWidget {
                   child: RichText(
                     text: TextSpan(
                       style: const TextStyle(
-                        fontSize: 12,
+                        fontSize: 13.5,
                         color: AppTheme.textSecondary,
-                        height: 1.4,
+                        height: 1.45,
                       ),
                       children: [
                         const TextSpan(text: 'AI nhận diện: '),
@@ -410,7 +759,7 @@ class _PrescriptionItemCard extends StatelessWidget {
                     'Đơn vị đọc được: ${item.detectedUnit}',
                   ...item.warnings.map((warning) => 'Cần kiểm tra: $warning'),
                 ].join('\n'),
-                style: const TextStyle(fontSize: 12, color: AppTheme.warning),
+                style: const TextStyle(fontSize: 13.5, color: AppTheme.warning, height: 1.45),
               ),
             ),
 
@@ -426,14 +775,14 @@ class _PrescriptionItemCard extends StatelessWidget {
                     child: StatusBadge(
                       label: item.saleClassification == 'RX'
                           ? (item.canPurchaseOnline
-                              ? 'Rx · Mở bán trực tuyến (Demo)'
+                              ? 'Rx · Thuốc kê đơn'
                               : 'Rx · Tạm hết hàng')
                           : item.saleClassification == 'OTC'
                               ? (item.canPurchaseOnline
                                   ? 'OTC · Đủ điều kiện bán trực tuyến'
                                   : 'OTC · Tạm hết hàng')
                               : (item.canPurchaseOnline
-                                  ? 'Mở bán trực tuyến (Demo)'
+                                  ? 'Đủ điều kiện bán trực tuyến'
                                   : 'Tạm hết hàng'),
                       color: item.canPurchaseOnline
                           ? AppTheme.primary
@@ -441,13 +790,28 @@ class _PrescriptionItemCard extends StatelessWidget {
                     ),
                   ),
                 ],
+                if (item.isMatched &&
+                    (item.unitMismatch ||
+                        (item.unitWarning?.isNotEmpty ?? false))) ...[
+                  _UnitMismatchBanner(
+                    warning: item.unitWarning ??
+                        'Lệch đơn vị: Đơn kê theo ${item.detectedUnit ?? '?'}, '
+                            'nhà thuốc bán theo ${item.unit ?? '?'} — vui lòng kiểm tra lại số lượng',
+                  ),
+                  const SizedBox(height: 10),
+                ],
+                if (item.isMatched &&
+                    (item.conversionNotice?.isNotEmpty ?? false)) ...[
+                  _ConversionNoticeBanner(message: item.conversionNotice!),
+                  const SizedBox(height: 10),
+                ],
                 Row(
                   children: [
                     const Text(
                       'Số lượng:',
                       style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                     const Spacer(),
@@ -490,17 +854,25 @@ class _PrescriptionItemCard extends StatelessWidget {
 
                 if (item.needsChoice && !readOnly) ...[
                   const SizedBox(height: 12),
-                  const Text(
-                    'Chọn sản phẩm tương tự:',
+                  Text(
+                    item.hasIngredientSuggestions
+                        ? 'Gợi ý theo thành phần hoạt chất:'
+                        : item.unitMismatch
+                            ? 'Xác nhận sản phẩm & quy đổi đơn vị:'
+                            : 'Chọn sản phẩm phù hợp:',
                     style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: AppTheme.warning,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: item.hasIngredientSuggestions
+                          ? AppTheme.primaryDark
+                          : AppTheme.warning,
                     ),
                   ),
                   const SizedBox(height: 8),
                   _SuggestionList(
                     suggestions: item.suggestions,
+                    detectedUnit: item.detectedUnit,
+                    suggestionNotice: item.suggestionNotice,
                     onSelect: (suggestion) =>
                         provider.selectSuggestion(item.id, suggestion),
                   ),
@@ -605,7 +977,7 @@ class _ItemHeader extends StatelessWidget {
                   Text(
                     'Điểm đối chiếu ${formatMatchScore(item.matchScore)}',
                     style: const TextStyle(
-                      fontSize: 11,
+                      fontSize: 13,
                       color: AppTheme.textSecondary,
                     ),
                   ),
@@ -615,15 +987,15 @@ class _ItemHeader extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(6),
+              color: color.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(AppTheme.radiusPill),
             ),
             child: Text(
               badge,
               style: TextStyle(
-                fontSize: 11,
+                fontSize: 12.5,
                 fontWeight: FontWeight.w600,
                 color: color,
               ),
@@ -748,76 +1120,326 @@ class _StockWarning extends StatelessWidget {
   }
 }
 
+class _ConversionNoticeBanner extends StatelessWidget {
+  const _ConversionNoticeBanner({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: AppTheme.primaryLight,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFBFDBFE)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.only(top: 1),
+            child: Icon(
+              Icons.calculate_outlined,
+              size: 16,
+              color: AppTheme.primaryDark,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: AppTheme.primaryDark,
+                height: 1.35,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _UnitMismatchBanner extends StatelessWidget {
+  const _UnitMismatchBanner({required this.warning});
+
+  final String warning;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: AppTheme.warning.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppTheme.warning.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.only(top: 1),
+            child: Icon(
+              Icons.swap_horiz_rounded,
+              size: 16,
+              color: AppTheme.warning,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              warning,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: AppTheme.warning,
+                height: 1.35,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _SuggestionList extends StatelessWidget {
-  const _SuggestionList({required this.suggestions, required this.onSelect});
+  const _SuggestionList({
+    required this.suggestions,
+    required this.onSelect,
+    this.detectedUnit,
+    this.suggestionNotice,
+  });
 
   final List<MedicineSuggestion> suggestions;
   final ValueChanged<MedicineSuggestion> onSelect;
+  final String? detectedUnit;
+  final String? suggestionNotice;
 
   @override
   Widget build(BuildContext context) {
     if (suggestions.isEmpty) {
       return const Text(
         'Không tìm thấy sản phẩm tương tự trong kho',
-        style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+        style: TextStyle(fontSize: 13.5, color: AppTheme.textSecondary),
       );
     }
 
+    final notice = suggestionNotice ??
+        suggestions
+            .map((s) => s.safetyNotice)
+            .where((n) => n != null && n.isNotEmpty)
+            .cast<String?>()
+            .firstWhere((_) => true, orElse: () => null);
+
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (notice != null && notice.isNotEmpty) ...[
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              color: AppTheme.primaryLight,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFBFDBFE)),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.only(top: 1),
+                  child: Icon(
+                    Icons.info_outline_rounded,
+                    size: 16,
+                    color: AppTheme.primaryDark,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    notice,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: AppTheme.textBody,
+                      height: 1.35,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         for (final suggestion in suggestions.take(5))
           Padding(
-            padding: const EdgeInsets.only(bottom: 6),
+            padding: const EdgeInsets.only(bottom: 8),
             child: InkWell(
               onTap: () => onSelect(suggestion),
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(14),
               child: Container(
-                padding: const EdgeInsets.all(10),
+                padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
                   color: AppTheme.surface,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: AppTheme.border),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: suggestion.unitMismatch
+                        ? AppTheme.warning.withValues(alpha: 0.45)
+                        : AppTheme.border,
+                  ),
                 ),
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(
-                      Icons.add_circle_outline,
-                      size: 18,
-                      color: AppTheme.primary,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            suggestion.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w500,
-                            ),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Padding(
+                          padding: EdgeInsets.only(top: 2),
+                          child: Icon(
+                            Icons.add_circle_outline_rounded,
+                            size: 19,
+                            color: AppTheme.primary,
                           ),
-                          Text(
-                            '${formatPrice(suggestion.price)} • còn ${suggestion.stock} • '
-                            '${suggestion.saleClassification == 'RX' ? (suggestion.canPurchaseOnline ? 'Rx mở bán trực tuyến' : 'Rx không bán trực tuyến') : suggestion.canPurchaseOnline ? 'OTC bán trực tuyến' : 'Chưa bán trực tuyến'}',
-                            style: const TextStyle(
-                              fontSize: 11,
-                              color: AppTheme.textSecondary,
-                            ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                suggestion.name,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppTheme.textPrimary,
+                                ),
+                              ),
+                              if (suggestion.genericName != null &&
+                                  suggestion.genericName!.isNotEmpty) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  'Hoạt chất: ${suggestion.genericName}'
+                                  '${suggestion.dosage != null && suggestion.dosage!.isNotEmpty ? ' • ${suggestion.dosage}' : ''}',
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    color: AppTheme.textSecondary,
+                                  ),
+                                ),
+                              ],
+                              if (suggestion.packagingSpec != null &&
+                                  suggestion.packagingSpec!.isNotEmpty) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  'Quy cách: ${suggestion.packagingSpec}',
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w500,
+                                    color: AppTheme.textBody,
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(height: 3),
+                              Text(
+                                '${formatPrice(suggestion.price)}'
+                                '${suggestion.unit != null && suggestion.unit!.isNotEmpty ? '/${suggestion.unit}' : ''}'
+                                ' • còn ${suggestion.stock} • '
+                                '${suggestion.saleClassification == 'RX' ? (suggestion.canPurchaseOnline ? 'Rx mở bán trực tuyến' : 'Rx không bán trực tuyến') : suggestion.canPurchaseOnline ? 'OTC bán trực tuyến' : 'Chưa bán trực tuyến'}',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  color: AppTheme.textSecondary,
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
-                      ),
+                        ),
+                        const SizedBox(width: 8),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            if (!suggestion.isIngredientMatch &&
+                                suggestion.matchScore > 0)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 4),
+                                child: Text(
+                                  'Đối chiếu ${formatMatchScore(suggestion.matchScore)}',
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    color: AppTheme.primary,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppTheme.primaryLight,
+                                borderRadius:
+                                    BorderRadius.circular(AppTheme.radiusPill),
+                              ),
+                              child: const Text(
+                                'Chọn',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppTheme.primaryDark,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
-                    Text(
-                      'Đối chiếu ${formatMatchScore(suggestion.matchScore)}',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        color: AppTheme.primary,
-                        fontWeight: FontWeight.w600,
+                    if (suggestion.matchLabel != null &&
+                        suggestion.matchLabel!.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: suggestion.isSameIngredient
+                              ? const Color(0xFFCCFBF1)
+                              : AppTheme.primaryLight,
+                          borderRadius:
+                              BorderRadius.circular(AppTheme.radiusPill),
+                          border: Border.all(
+                            color: suggestion.isSameIngredient
+                                ? const Color(0xFF99F6E4)
+                                : const Color(0xFFBFDBFE),
+                          ),
+                        ),
+                        child: Text(
+                          suggestion.matchLabel!,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: suggestion.isSameIngredient
+                                ? const Color(0xFF0F766E)
+                                : AppTheme.primaryDark,
+                          ),
+                        ),
                       ),
-                    ),
+                    ],
+                    if (suggestion.unitMismatch) ...[
+                      const SizedBox(height: 8),
+                      _UnitMismatchBanner(
+                        warning: suggestion.unitWarning ??
+                            'Lệch đơn vị: Đơn kê theo ${detectedUnit ?? '?'}, '
+                                'nhà thuốc bán theo ${suggestion.unit ?? '?'} — vui lòng kiểm tra lại số lượng',
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -837,11 +1459,7 @@ class _RejectedCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppTheme.border),
-      ),
+      decoration: AppTheme.softCardDecoration(radius: AppTheme.radiusMd),
       child: Row(
         children: [
           const Icon(Icons.block, size: 18, color: AppTheme.textSecondary),

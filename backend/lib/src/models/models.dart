@@ -20,6 +20,9 @@ class Medicine {
     this.categoryName,
     this.saleClassification = 'UNKNOWN',
     this.dosageForm,
+    this.packagingSpec,
+    this.unitsPerPack,
+    this.blistersPerPack,
     this.onlineSaleAllowed = false,
     this.purchaseLimitEnabled = false,
     this.maxPurchaseQuantity,
@@ -44,6 +47,9 @@ class Medicine {
       categoryName: row['category_name'] as String?,
       saleClassification: row['sale_classification'] as String? ?? 'UNKNOWN',
       dosageForm: row['dosage_form'] as String?,
+      packagingSpec: row['packaging_spec'] as String?,
+      unitsPerPack: (row['units_per_pack'] as num?)?.toInt(),
+      blistersPerPack: (row['blisters_per_pack'] as num?)?.toInt(),
       onlineSaleAllowed: (row['online_sale_allowed'] as num?)?.toInt() == 1,
       purchaseLimitEnabled:
           (row['purchase_limit_enabled'] as num?)?.toInt() == 1,
@@ -68,6 +74,9 @@ class Medicine {
   final String? categoryName;
   final String saleClassification;
   final String? dosageForm;
+  final String? packagingSpec;
+  final int? unitsPerPack;
+  final int? blistersPerPack;
   final bool onlineSaleAllowed;
   final bool purchaseLimitEnabled;
   final int? maxPurchaseQuantity;
@@ -91,6 +100,9 @@ class Medicine {
     'is_active': isActive,
     'sale_classification': saleClassification,
     'dosage_form': dosageForm,
+    'packaging_spec': packagingSpec,
+    'units_per_pack': unitsPerPack,
+    'blisters_per_pack': blistersPerPack,
     'online_sale_allowed': onlineSaleAllowed,
     'purchase_limit_enabled': purchaseLimitEnabled,
     'max_purchase_quantity': maxPurchaseQuantity,
@@ -184,6 +196,7 @@ class OrderItem {
     required this.quantity,
     required this.unitPrice,
     required this.totalPrice,
+    this.imageUrl,
   });
 
   factory OrderItem.fromRow(Map<String, dynamic> row) => OrderItem(
@@ -193,6 +206,7 @@ class OrderItem {
     quantity: row['quantity'] as int,
     unitPrice: _toDouble(row['unit_price']),
     totalPrice: _toDouble(row['total_price']),
+    imageUrl: row['image_url'] as String?,
   );
 
   final int id;
@@ -201,11 +215,13 @@ class OrderItem {
   final int quantity;
   final double unitPrice;
   final double totalPrice;
+  final String? imageUrl;
 
   Map<String, dynamic> toJson() => {
     'id': id,
     'medicine_id': medicineId,
     'medicine_name': medicineName,
+    'image_url': imageUrl,
     'quantity': quantity,
     'unit_price': unitPrice,
     'total_price': totalPrice,

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../shared/widgets/common_widgets.dart';
 
 /// Shared V5 authentication canvas. Illustrative copy is deliberately neutral.
 class AuthLayout extends StatelessWidget {
@@ -20,46 +21,42 @@ class AuthLayout extends StatelessWidget {
     final desktop = MediaQuery.sizeOf(context).width >= 900;
     return Scaffold(
       backgroundColor: AppTheme.background,
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: EdgeInsets.symmetric(
-              horizontal: desktop ? 32 : 16,
-              vertical: desktop ? 48 : 28,
-            ),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: desktop ? 1180 : 480),
-              child: Column(
-                children: [
-                  if (!desktop) ...[
-                    const _Brand(size: 64),
-                    const SizedBox(height: 32),
-                  ],
-                  Container(
-                    clipBehavior: Clip.antiAlias,
-                    decoration: BoxDecoration(
-                      color: AppTheme.surface,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: AppTheme.border),
-                      boxShadow: [
-                        BoxShadow(
-                          color: AppTheme.textPrimary.withValues(alpha: 0.05),
-                          blurRadius: 32,
-                          offset: const Offset(0, 12),
-                        ),
-                      ],
+      body: MedicalPageBackground(
+        child: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: EdgeInsets.symmetric(
+                horizontal: desktop ? 32 : 16,
+                vertical: desktop ? 48 : 28,
+              ),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: desktop ? 1180 : 480),
+                child: Column(
+                  children: [
+                    if (!desktop) ...[
+                      const _Brand(size: 64),
+                      const SizedBox(height: 32),
+                    ],
+                    Container(
+                      clipBehavior: Clip.antiAlias,
+                      decoration: BoxDecoration(
+                        color: AppTheme.surface,
+                        borderRadius: BorderRadius.circular(24),
+                        border: Border.all(color: AppTheme.cardBorder),
+                        boxShadow: AppTheme.softShadow,
+                      ),
+                      child: desktop
+                          ? Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Expanded(child: _StoryPanel()),
+                                Expanded(child: _formPanel(desktop: true)),
+                              ],
+                            )
+                          : _formPanel(desktop: false),
                     ),
-                    child: desktop
-                        ? Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Expanded(child: _StoryPanel()),
-                              Expanded(child: _formPanel(desktop: true)),
-                            ],
-                          )
-                        : _formPanel(desktop: false),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -133,7 +130,13 @@ class _StoryPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.all(44),
-    decoration: const BoxDecoration(color: AppTheme.primaryLight),
+    decoration: const BoxDecoration(
+      gradient: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [AppTheme.primaryLight, Color(0xFFE0F2FE)],
+      ),
+    ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [

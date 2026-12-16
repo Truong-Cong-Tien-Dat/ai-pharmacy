@@ -119,49 +119,53 @@ class _OrderCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      child: InkWell(
-        onTap: () => Navigator.of(context).pushNamed('/orders/${order.id}'),
-        borderRadius: BorderRadius.circular(12),
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Text(
-                    'Đơn ${order.orderNo}',
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
+    return Container(
+      decoration: AppTheme.softCardDecoration(radius: AppTheme.radiusMd),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: () => Navigator.of(context).pushNamed('/orders/${order.id}'),
+          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      'Đơn ${order.orderNo}',
+                      style: const TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
-                  ),
-                  if (order.paymentMethod != null) ...[
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppTheme.primaryLight,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        order.paymentMethod!.toUpperCase(),
-                        style: const TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          color: AppTheme.primaryDark,
+                    if (order.paymentMethod != null) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppTheme.primaryLight,
+                          borderRadius:
+                              BorderRadius.circular(AppTheme.radiusPill),
+                        ),
+                        child: Text(
+                          order.paymentMethod!.toUpperCase(),
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.primaryDark,
+                          ),
                         ),
                       ),
-                    ),
+                    ],
+                    const Spacer(),
+                    _statusBadge(order),
                   ],
-                  const Spacer(),
-                  _statusBadge(order),
-                ],
-              ),
+                ),
               if (order.hasOpenIssue || order.hasResolvedIssue) ...[
                 const SizedBox(height: 8),
                 order.hasOpenIssue
@@ -188,14 +192,14 @@ class _OrderCard extends StatelessWidget {
                         ? (order.fromPrescription ? 'AI Prescription' : 'Giỏ hàng')
                         : order.source,
                     style: const TextStyle(
-                      fontSize: 12,
+                      fontSize: 13.5,
                       color: AppTheme.textSecondary,
                     ),
                   ),
                   Text(
                     ' • ${formatDateTime(order.createdAt)}',
                     style: const TextStyle(
-                      fontSize: 12,
+                      fontSize: 13.5,
                       color: AppTheme.textSecondary,
                     ),
                   ),
@@ -211,7 +215,7 @@ class _OrderCard extends StatelessWidget {
                   Text(
                     '${order.items.length} sản phẩm',
                     style: const TextStyle(
-                      fontSize: 13,
+                      fontSize: 14,
                       color: AppTheme.textSecondary,
                     ),
                   ),
@@ -235,7 +239,8 @@ class _OrderCard extends StatelessWidget {
                     onPressed: () => Navigator.of(context)
                         .pushNamed('/orders/${order.id}'),
                     style: FilledButton.styleFrom(
-                      minimumSize: const Size.fromHeight(42),
+                      minimumSize: const Size.fromHeight(44),
+                      shape: const StadiumBorder(),
                     ),
                     child: const Text('Thanh toán'),
                   ),
@@ -248,7 +253,10 @@ class _OrderCard extends StatelessWidget {
                   child: OutlinedButton.icon(
                     onPressed: () => Navigator.of(context)
                         .pushNamed('/orders/${order.id}'),
-                    icon: const Icon(Icons.arrow_forward),
+                    style: OutlinedButton.styleFrom(
+                      shape: const StadiumBorder(),
+                    ),
+                    icon: const Icon(Icons.arrow_forward_rounded, size: 18),
                     label: const Text('Tiếp tục mua'),
                   ),
                 ),
@@ -256,6 +264,7 @@ class _OrderCard extends StatelessWidget {
             ],
           ),
         ),
+      ),
       ),
     );
   }
