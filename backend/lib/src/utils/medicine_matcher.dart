@@ -1,6 +1,8 @@
 /// Chuẩn hoá, phân tách hoạt chất, nhóm đơn vị & so khớp mờ tên thuốc (mục 11, 46, 47).
 library;
 
+import 'text_normalizer.dart';
+
 const double kMatchedThreshold = 0.90;
 const double kPartialMatchThreshold = 0.70;
 const String kIngredientSafetyNotice =
@@ -116,8 +118,7 @@ class MedicineMatcher {
   /// Chuẩn hoá chuỗi: bỏ dấu tiếng Việt, lowercase, tách liều dính chữ,
   /// đổi `%`, `+`, `/`, `.`, `-` và dấu câu thành khoảng trắng.
   String normalize(String input) {
-    var text = input.toLowerCase().trim();
-    text = _stripVietnameseDiacritics(text);
+    var text = stripVietnameseDiacritics(input.trim());
 
     text = text.replaceAllMapped(_gluedDosage, (match) {
       return '${match.group(1)} ${match.group(2)}${match.group(3)}';
@@ -168,6 +169,15 @@ class MedicineMatcher {
     'va',
     'thuoc',
     'don',
+    'sau',
+    'truoc',
+    'sang',
+    'trua',
+    'chieu',
+    'toi',
+    'chia',
+    'an',
+    'ngu',
   };
 
   static final RegExp _dosageOrNumberToken = RegExp(
@@ -241,8 +251,11 @@ class MedicineMatcher {
         case 'tube':
           return 'Tuýp';
         case 'goi':
+        case 'sachet':
           return 'Gói';
         case 'ong':
+        case 'amp':
+        case 'ampoule':
           return 'Ống';
       }
     }
@@ -272,7 +285,7 @@ class MedicineMatcher {
     if (detectedQuantity == null || detectedQuantity <= 0) return null;
 
     final normUnit = normalizeUnitGroup(detectedUnit);
-    if ((normUnit == 'Viên' || normUnit == 'Gói') &&
+    if ((normUnit == 'Viên' || normUnit == 'Gói' || normUnit == 'Ống') &&
         unitsPerPack != null &&
         unitsPerPack > 0) {
       final qty = (detectedQuantity / unitsPerPack).ceil();
@@ -283,6 +296,37 @@ class MedicineMatcher {
       return qty < 1 ? 1 : qty;
     }
     return 1;
+  }
+
+  static final RegExp _trailingXQtyUnitRe = RegExp(
+    r'(?:^|[\s|,;\-])+(?:x|×)\s*(\d{1,4})\s*'
+    r'(viên|vien|vỉ|vi|hộp|hop|ống|ong|ampoule|amp|chai|lọ|lo|'
+    r'gói|goi|sachet|tuýp|tuyp|tube|bình|binh|tablet|capsule|tab|cap)\b\.?\s*$',
+    caseSensitive: false,
+    unicode: true,
+  );
+
+  /// Tách hậu tố số lượng dạng "x 30 viên" / "x 10 ống" / "x 10 gói" ở cuối tên thuốc.
+  ({String cleanName, int? quantity, String? unit})
+      extractTrailingQuantityAndUnit(String rawName) {
+    final trimmed = rawName.trim();
+    if (trimmed.isEmpty) {
+      return (cleanName: '', quantity: null, unit: null);
+    }
+    final match = _trailingXQtyUnitRe.firstMatch(trimmed);
+    if (match == null) {
+      return (cleanName: trimmed, quantity: null, unit: null);
+    }
+    final qty = int.tryParse(match.group(1) ?? '');
+    final unit = normalizeUnitGroup(match.group(2));
+    final cleanName = trimmed
+        .substring(0, match.start)
+        .replaceAll(RegExp(r'[\s|,;\-]+$'), '')
+        .trim();
+    if (cleanName.isEmpty || qty == null || qty <= 0) {
+      return (cleanName: trimmed, quantity: null, unit: null);
+    }
+    return (cleanName: cleanName, quantity: qty, unit: unit);
   }
 
   static const Map<String, String> _ingredientSynonyms = {
@@ -365,6 +409,15 @@ class MedicineMatcher {
     'sodium',
     'natri',
     'hcl',
+    'sau',
+    'truoc',
+    'sang',
+    'trua',
+    'chieu',
+    'toi',
+    'chia',
+    'an',
+    'ngu',
   };
 
   List<String> _sqlAliasesForCanonical(String canonical) {
@@ -383,12 +436,12 @@ class MedicineMatcher {
   /// thành danh sách hoạt chất thành phần đã chuẩn hoá đồng nghĩa Việt – Anh.
   List<String> extractIngredients(String? raw) {
     if (raw == null || raw.trim().isEmpty) return const [];
-    var text = _stripVietnameseDiacritics(raw.toLowerCase().trim());
+    var text = stripVietnameseDiacritics(raw.trim());
 
     // Nếu '%' không đứng ngay sau chữ số (ví dụ "Canxi % Vitamin D"), xem là '+'.
     text = text.replaceAllMapped(
       RegExp(r'(^|[^0-9])%+'),
-      (m) => '${m.group(1)} + ',
+      (Match m) => '${m.group(1)} + ',
     );
 
     final parts = text.split(RegExp(r'[+,/&]'));
@@ -437,21 +490,121 @@ class MedicineMatcher {
     return _ingredientSynonyms[cleaned] ?? cleaned;
   }
 
+  static const _genericIngredientTokens = {
+    'acid',
+    'natri',
+    'kali',
+    'sodium',
+    'potassium',
+    'chloride',
+    'clorid',
+    'hydroclorid',
+    'hydrochloride',
+    'sulfat',
+    'sulfate',
+    'lactat',
+    'lactate',
+    'citrat',
+    'maleat',
+    'fumarat',
+    'tartrat',
+    'phosphat',
+    'phosphate',
+    'pentahydrat',
+    'dihydrat',
+    'monohydrat',
+    'vitamin',
+    'canxi',
+    'calcium',
+    'magnesi',
+    'zinc',
+    'oral',
+    'solution',
+    'extra',
+    'forte',
+    'plus',
+    'kids',
+    'baby',
+    'stella',
+    'tablet',
+    'capsule',
+    'retard',
+  };
+
+  bool _ingredientPhraseMatches(String phraseA, String phraseB) {
+    if (phraseA == phraseB) return true;
+    final tokensA = phraseA.split(' ').where((t) => t.isNotEmpty).toList();
+    final tokensB = phraseB.split(' ').where((t) => t.isNotEmpty).toList();
+    if (tokensA.isEmpty || tokensB.isEmpty) return false;
+
+    bool tokenMatches(String a, String b) {
+      if (a == b) return true;
+      if (a.length >= 7 &&
+          b.length >= 7 &&
+          !_genericIngredientTokens.contains(a) &&
+          !_genericIngredientTokens.contains(b)) {
+        return _levenshteinSimilarity(a, b) >= 0.70;
+      }
+      return false;
+    }
+
+    bool containsContiguous(List<String> longer, List<String> shorter) {
+      if (shorter.length > longer.length) return false;
+      if (shorter.length == 1) {
+        final tok = shorter.first;
+        if (tok.length < 5 || _genericIngredientTokens.contains(tok)) {
+          return false;
+        }
+        return longer.any((lt) => tokenMatches(lt, tok));
+      }
+      final meaningfulLen = shorter
+          .where((t) => !_genericIngredientTokens.contains(t))
+          .fold<int>(0, (sum, t) => sum + t.length);
+      if (meaningfulLen < 5) return false;
+      for (var i = 0; i <= longer.length - shorter.length; i++) {
+        var allEqual = true;
+        for (var j = 0; j < shorter.length; j++) {
+          if (!tokenMatches(longer[i + j], shorter[j])) {
+            allEqual = false;
+            break;
+          }
+        }
+        if (allEqual) return true;
+      }
+      return false;
+    }
+
+    return containsContiguous(tokensA, tokensB) ||
+        containsContiguous(tokensB, tokensA);
+  }
+
   IngredientComparison? compareIngredients(
     List<String> queryIngredients,
     List<String> candidateIngredients,
   ) {
     if (queryIngredients.isEmpty || candidateIngredients.isEmpty) return null;
-    final qSet = queryIngredients.toSet();
-    final cSet = candidateIngredients.toSet();
-    final overlap = qSet.intersection(cSet).length;
-    if (overlap == 0) return null;
+    final qList = queryIngredients.toSet().toList();
+    final cList = candidateIngredients.toSet().toList();
 
-    final union = qSet.union(cSet).length;
-    final isSame = overlap == qSet.length && overlap == cSet.length;
+    final matchedC = <int>{};
+    final matchedQ = <int>{};
+    for (var qi = 0; qi < qList.length; qi++) {
+      for (var ci = 0; ci < cList.length; ci++) {
+        if (_ingredientPhraseMatches(qList[qi], cList[ci])) {
+          matchedQ.add(qi);
+          matchedC.add(ci);
+        }
+      }
+    }
+    if (matchedC.isEmpty) return null;
+
+    final overlap = matchedC.length;
+    final union = qList.length + cList.length - overlap;
+    final isSame =
+        matchedC.length == cList.length && matchedQ.length == qList.length;
     return IngredientComparison(
       overlapCount: overlap,
-      unionCount: union,
+      unionCount: union < overlap ? overlap : union,
       isSame: isSame,
     );
   }
@@ -579,37 +732,5 @@ class MedicineMatcher {
       out.add(compact.substring(i, i + 2));
     }
     return out;
-  }
-
-  static const List<String> _diacriticGroups = [
-    'aàáạảãâầấậẩẫăằắặẳẵ',
-    'eèéẹẻẽêềếệểễ',
-    'iìíịỉĩ',
-    'oòóọỏõôồốộổỗơờớợởỡ',
-    'uùúụủũưừứựửữ',
-    'yỳýỵỷỹ',
-    'dđ',
-  ];
-
-  static final Map<String, String> _diacritics = _buildDiacritics();
-
-  static Map<String, String> _buildDiacritics() {
-    final map = <String, String>{};
-    for (final group in _diacriticGroups) {
-      final base = group.substring(0, 1);
-      for (var i = 1; i < group.length; i++) {
-        map[group[i]] = base;
-      }
-    }
-    return map;
-  }
-
-  String _stripVietnameseDiacritics(String input) {
-    final buffer = StringBuffer();
-    for (final rune in input.runes) {
-      final ch = String.fromCharCode(rune);
-      buffer.write(_diacritics[ch] ?? ch);
-    }
-    return buffer.toString();
   }
 }

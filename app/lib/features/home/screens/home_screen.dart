@@ -5,6 +5,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../shared/models/models.dart';
 import '../../../shared/widgets/common_widgets.dart';
 import '../../../shared/widgets/customer_shell.dart';
+import '../../../shared/widgets/medicine_search_bar.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../cart/providers/cart_provider.dart';
 import '../../medicine/providers/medicine_provider.dart';
@@ -29,6 +30,10 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _section = widget.initialSection;
+    final provider = context.read<MedicineProvider>();
+    if ((provider.searchKeyword ?? '').isNotEmpty) {
+      _search.text = provider.searchKeyword!;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       context.read<MedicineProvider>().load();
@@ -86,10 +91,22 @@ class _HomeScreenState extends State<HomeScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // --- Thanh tìm kiếm bo tròn + nút Quét đơn AI nổi bật ---
+                        // --- Thanh tìm kiếm gợi ý tức thì + nút Quét đơn AI nổi bật ---
                         _SearchAndScanBar(
                           controller: _search,
-                          onSearch: () => catalog.search(_search.text),
+                          fetchSuggestions: (query, limit) =>
+                              catalog.suggest(query, limit: limit),
+                          onSelected: (medicine) => Navigator.pushNamed(
+                            context,
+                            '/medicine/${medicine.id}',
+                          ),
+                          onSearch: (query) => catalog.search(query),
+                          onViewAll: (query) async {
+                            await catalog.search(query);
+                            if (mounted && _section == 0) {
+                              _navigate(1);
+                            }
+                          },
                           onScanTap: () => _navigate(2),
                         ),
                         const SizedBox(height: 22),
@@ -182,33 +199,49 @@ class _HomeScreenState extends State<HomeScreen> {
                         const SizedBox(height: 16),
 
                         // --- Dải FilterChip bo tròn mềm mại ---
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            children: [
+                        Builder(
+                          builder: (context) {
+                            final filterPills = <Widget>[
                               _FilterPill(
                                 label: 'Tất cả',
                                 selected: catalog.categoryId == null,
                                 onTap: () => catalog.filterByCategory(null),
                               ),
-                              const SizedBox(width: 8),
-                              for (final category in catalog.categories) ...[
+                              for (final category in catalog.categories)
                                 _FilterPill(
                                   label: category.name,
                                   selected: catalog.categoryId == category.id,
                                   onTap: () =>
                                       catalog.filterByCategory(category.id),
                                 ),
-                                const SizedBox(width: 8),
-                              ],
                               _FilterPill(
                                 label: 'Còn hàng',
                                 selected: catalog.inStockOnly,
                                 onTap: () => catalog
                                     .toggleInStock(!catalog.inStockOnly),
                               ),
-                            ],
-                          ),
+                            ];
+
+                            if (width >= 768) {
+                              return Wrap(
+                                spacing: 10,
+                                runSpacing: 10,
+                                children: filterPills,
+                              );
+                            }
+                            return SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
+                                children: [
+                                  for (var i = 0; i < filterPills.length; i++) ...[
+                                    filterPills[i],
+                                    if (i < filterPills.length - 1)
+                                      const SizedBox(width: 8),
+                                  ],
+                                ],
+                              ),
+                            );
+                          },
                         ),
                         SizedBox(height: compact ? 8 : 12),
                       ],
@@ -357,12 +390,18 @@ class _HomeScreenState extends State<HomeScreen> {
 class _SearchAndScanBar extends StatelessWidget {
   const _SearchAndScanBar({
     required this.controller,
+    required this.fetchSuggestions,
+    required this.onSelected,
     required this.onSearch,
+    required this.onViewAll,
     required this.onScanTap,
   });
 
   final TextEditingController controller;
-  final VoidCallback onSearch;
+  final Future<List<Medicine>> Function(String query, int limit) fetchSuggestions;
+  final ValueChanged<Medicine> onSelected;
+  final ValueChanged<String> onSearch;
+  final ValueChanged<String> onViewAll;
   final VoidCallback onScanTap;
 
   @override
@@ -370,41 +409,15 @@ class _SearchAndScanBar extends StatelessWidget {
     return Row(
       children: [
         Expanded(
-          child: Container(
-            decoration: AppTheme.softCardDecoration(radius: 16),
-            child: TextField(
-              controller: controller,
-              textInputAction: TextInputAction.search,
-              onSubmitted: (_) => onSearch(),
-              decoration: InputDecoration(
-                hintText: 'Tìm thuốc theo tên, hoạt chất hoặc hãng...',
-                hintStyle: const TextStyle(
-                  color: AppTheme.textSecondary,
-                  fontSize: 14.5,
-                ),
-                prefixIcon: const Icon(
-                  Icons.search_rounded,
-                  color: AppTheme.primary,
-                ),
-                suffixIcon: IconButton(
-                  tooltip: 'Tìm kiếm',
-                  onPressed: onSearch,
-                  icon: const Icon(
-                    Icons.arrow_forward_rounded,
-                    color: AppTheme.textSecondary,
-                    size: 20,
-                  ),
-                ),
-                border: InputBorder.none,
-                enabledBorder: InputBorder.none,
-                focusedBorder: InputBorder.none,
-                filled: false,
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 14,
-                ),
-              ),
-            ),
+          child: MedicineSearchBarWithSuggestions(
+            key: const ValueKey('customer-medicine-search-bar'),
+            controller: controller,
+            mode: MedicineSearchMode.customer,
+            fetchSuggestions: fetchSuggestions,
+            onSelected: onSelected,
+            onSubmitted: onSearch,
+            onClear: () => onSearch(''),
+            onViewAll: onViewAll,
           ),
         ),
         const SizedBox(width: 10),

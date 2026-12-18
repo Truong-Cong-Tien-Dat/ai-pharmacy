@@ -83,11 +83,243 @@ def split_into_text_lines(text: str) -> list[str]:
     return lines
 
 
+def _normalize_document_for_yolo(image):
+    """Chỉ tăng sáng dịu khi ảnh quá tối (< 105), giữ nguyên ảnh đủ sáng để tránh detect nhầm tiêu đề."""
+    import cv2
+    import numpy as np
+    from PIL import Image
+
+    arr = np.asarray(image)
+    if arr.ndim != 3 or arr.shape[0] < 64 or arr.shape[1] < 64:
+        return image
+
+    gray = cv2.cvtColor(arr, cv2.COLOR_RGB2GRAY)
+    if float(np.median(gray)) >= 105.0:
+        return image
+
+    lab = cv2.cvtColor(arr, cv2.COLOR_RGB2LAB)
+    l_chan, a_chan, b_chan = cv2.split(lab)
+    clahe = cv2.createCLAHE(clipLimit=1.3, tileGridSize=(8, 8))
+    l_eq = clahe.apply(l_chan)
+    merged = cv2.cvtColor(cv2.merge([l_eq, a_chan, b_chan]), cv2.COLOR_LAB2RGB)
+    return Image.fromarray(merged)
+
+
+def deskew_for_boxes(
+    image, boxes: list[tuple[int, int, int, int]]
+) -> tuple[object, list[tuple[int, int, int, int]]]:
+    """Ước lượng góc nghiêng (±5°) riêng trên vùng các box YOLO, xoay ảnh và thu gọn viền nghiêng thừa."""
+    import cv2
+    import math
+    import numpy as np
+    from PIL import Image
+
+    if not boxes or image.width < 120 or image.height < 120:
+        return image, boxes
+
+    arr = np.asarray(image)
+    bx1 = max(0, min(b[0] for b in boxes))
+    by1 = max(0, min(b[1] for b in boxes))
+    bx2 = min(image.width, max(b[2] for b in boxes))
+    by2 = min(image.height, max(b[3] for b in boxes))
+    if bx2 - bx1 < 60 or by2 - by1 < 24:
+        return image, boxes
+
+    band = arr[by1:by2, bx1:bx2]
+    gray = cv2.cvtColor(band, cv2.COLOR_RGB2GRAY) if band.ndim == 3 else band
+    local_bg = cv2.morphologyEx(
+        gray,
+        cv2.MORPH_CLOSE,
+        cv2.getStructuringElement(cv2.MORPH_RECT, (25, 13)),
+    )
+    ink = ((local_bg.astype(np.int16) - gray.astype(np.int16)) >= 18).astype(np.float32)
+
+    bh, bw = ink.shape[:2]
+    scale = min(1.0, 480.0 / float(max(bh, bw)))
+    rw = max(48, int(round(bw * scale)))
+    rh = max(24, int(round(bh * scale)))
+    small = cv2.resize(ink, (rw, rh), interpolation=cv2.INTER_AREA)
+
+    base_var = float(np.var(small.sum(axis=1)))
+    if base_var <= 1e-6:
+        return image, boxes
+
+    best_angle = 0.0
+    best_var = base_var
+    center_s = (rw / 2.0, rh / 2.0)
+    for step in range(-20, 21):
+        angle = step * 0.25
+        if angle == 0.0:
+            continue
+        mat = cv2.getRotationMatrix2D(center_s, angle, 1.0)
+        rot = cv2.warpAffine(
+            small,
+            mat,
+            (rw, rh),
+            flags=cv2.INTER_LINEAR,
+            borderMode=cv2.BORDER_CONSTANT,
+            borderValue=0.0,
+        )
+        v = float(np.var(rot.sum(axis=1)))
+        if v > best_var:
+            best_var = v
+            best_angle = angle
+
+    if abs(best_angle) < 0.4 or best_var < base_var * 1.05:
+        return image, boxes
+
+    cx, cy = (bx1 + bx2) / 2.0, (by1 + by2) / 2.0
+    mat_full = cv2.getRotationMatrix2D((cx, cy), best_angle, 1.0)
+    rotated_arr = cv2.warpAffine(
+        arr,
+        mat_full,
+        (image.width, image.height),
+        flags=cv2.INTER_CUBIC,
+        borderMode=cv2.BORDER_REPLICATE,
+    )
+    rot_img = Image.fromarray(rotated_arr)
+
+    sin_a = abs(math.sin(math.radians(best_angle)))
+    new_boxes: list[tuple[int, int, int, int]] = []
+    for x1, y1, x2, y2 in boxes:
+        box_w = max(1, x2 - x1)
+        box_h = max(1, y2 - y1)
+        pts = np.array(
+            [[x1, y1, 1.0], [x2, y1, 1.0], [x1, y2, 1.0], [x2, y2, 1.0]],
+            dtype=np.float32,
+        )
+        tpts = pts @ mat_full.T
+        nx1 = max(0, int(round(float(tpts[:, 0].min()))))
+        nx2 = min(rot_img.width, int(round(float(tpts[:, 0].max()))))
+
+        # Tâm box giữ đúng vị trí dọc; nếu box quá cao do bao trọn dòng nghiêng (>=74px),
+        # thu nhẹ phần góc nghiêng thừa để tránh chạm vào dòng trên/dưới.
+        mid_pt = np.array([[ (x1 + x2) / 2.0, (y1 + y2) / 2.0, 1.0 ]], dtype=np.float32) @ mat_full.T
+        my = float(mid_pt[0, 1])
+        tilt_pad = min(10.0, 0.35 * box_w * sin_a) if box_h >= 74 else 0.0
+        half_h = max(14.0, (box_h / 2.0) - tilt_pad)
+        ny1 = max(0, int(round(my - half_h)))
+        ny2 = min(rot_img.height, int(round(my + half_h)))
+        if nx2 > nx1 and ny2 > ny1:
+            new_boxes.append((nx1, ny1, nx2, ny2))
+
+    new_boxes.sort(key=lambda b: ((b[1] + b[3]) / 2.0, b[0]))
+    logger.info(
+        "Đã xoay chỉnh vùng %d dòng thuốc %.2f độ (var %.1f -> %.1f)",
+        len(new_boxes),
+        best_angle,
+        base_var,
+        best_var,
+    )
+    return rot_img, new_boxes
+
+
+def split_wide_ocr_span(span_img):
+    """Tách đoạn ảnh đơn dòng quá dài (w/h > 14.5) tại khoảng trắng tự nhiên giữa từ để VietOCR không bị nén mất chữ."""
+    import cv2
+    import numpy as np
+
+    w, h = span_img.size
+    if w / max(1, h) <= 14.5 or w < 420:
+        return [span_img]
+
+    gray = np.asarray(span_img.convert("L"))
+    local_bg = cv2.morphologyEx(
+        gray,
+        cv2.MORPH_CLOSE,
+        cv2.getStructuringElement(cv2.MORPH_RECT, (25, 13)),
+    )
+    ink = (local_bg.astype(np.int16) - gray.astype(np.int16)) >= 18
+    margin = min(3, h // 5)
+    col_sum = (ink[margin : h - margin, :] if h > 10 else ink).sum(axis=0)
+
+    lo, hi = int(w * 0.35), int(w * 0.72)
+    best_mid: int | None = None
+    best_len = 0
+    cur_start: int | None = None
+    for x in range(lo, hi):
+        if col_sum[x] == 0:
+            if cur_start is None:
+                cur_start = x
+        elif cur_start is not None:
+            gap_len = x - cur_start
+            if gap_len > best_len:
+                best_len = gap_len
+                best_mid = (cur_start + x) // 2
+            cur_start = None
+    if cur_start is not None and (hi - cur_start) > best_len:
+        best_len = hi - cur_start
+        best_mid = (cur_start + hi) // 2
+
+    if best_mid is None or best_len < 2:
+        return [span_img]
+
+    left = span_img.crop((0, 0, min(w, best_mid + 2), h))
+    right = span_img.crop((max(0, best_mid - 2), 0, w, h))
+    return split_wide_ocr_span(left) + split_wide_ocr_span(right)
+
+
+def _enhance_span_for_ocr(span_img):
+    """Giữ nguyên sắc nét RGB tự nhiên của đoạn chữ (tránh khuếch đại nhiễu/bóng chữ khi quét VietOCR)."""
+    return span_img
+
+
+def _split_tall_cell_ranges(sub_ink, y1: int, y2: int, cw: int) -> list[tuple[int, int]]:
+    """Tách đoạn ảnh quá cao (>= 30px) tại thung lũng mực giữa 2 đỉnh chữ để không gộp 2 dòng vào VietOCR."""
+    import numpy as np
+
+    span_h = y2 - y1
+    if span_h < 30 or cw < 100:
+        return [(y1, y2)]
+
+    # Bỏ qua dải 36px ngoài cùng bên trái nếu có vòng tròn bút bi quanh STT (2), (3).
+    body_start = min(36, max(0, cw // 8)) if cw >= 140 else 0
+    slice_ink = sub_ink[y1:y2, body_start:]
+    row_proj = slice_ink.sum(axis=1).astype(np.int32)
+    max_proj = int(row_proj.max()) if len(row_proj) else 0
+    if max_proj < 6:
+        return [(y1, y2)]
+
+    lo = max(10, int(span_h * 0.22))
+    hi = min(span_h - 10, int(span_h * 0.80))
+    if hi <= lo:
+        return [(y1, y2)]
+
+    # Chỉ xét các điểm chia mà CẢ phía trên lẫn phía dưới đều có đỉnh dòng chữ thực sự
+    # (tránh chọn nhầm vùng trống cuối ảnh do vòng tròn bút bi trên lề trái gây ra).
+    min_peak_req = max(12, int(max_proj * 0.22))
+    best_rel: int | None = None
+    best_val: int | None = None
+    best_min_peak = 0
+    for rel in range(lo, hi):
+        up = int(row_proj[:rel].max())
+        down = int(row_proj[rel + 1 :].max())
+        if up < min_peak_req or down < min_peak_req:
+            continue
+        val = int(row_proj[rel])
+        if best_val is None or val < best_val:
+            best_val = val
+            best_rel = rel
+            best_min_peak = min(up, down)
+
+    if (
+        best_rel is not None
+        and best_val is not None
+        and best_val <= max(4, int(best_min_peak * 0.16))
+    ):
+        split_y = y1 + best_rel
+        left_parts = _split_tall_cell_ranges(sub_ink, y1, split_y, cw)
+        right_parts = _split_tall_cell_ranges(sub_ink, split_y + 1, y2, cw)
+        return left_parts + right_parts
+
+    return [(y1, y2)]
+
+
 def segment_row_lines(image) -> list[list]:
     """Tách vùng `medicine_row` thành từng dòng visual, mỗi dòng gồm các ô/cụm chữ từ trái sang phải.
 
-    Dùng nền cục bộ (morphological closing) để chịu được bóng đổ góc/nếp gấp giấy không đều,
-    X-split cột trước rồi Y-split dòng bên trong từng cột theo đúng thứ tự đọc.
+    Dùng nền cục bộ (morphological closing) để chịu được bóng đổ góc/giấy màu,
+    X-split cột trước rồi Y-split dòng (kể cả tách các đoạn quá cao >= 30px) theo thứ tự đọc.
     """
     import cv2
     import numpy as np
@@ -95,20 +327,20 @@ def segment_row_lines(image) -> list[list]:
     gray = np.asarray(image.convert("L"))
     h, w = gray.shape
     if h < 12 or w < 12:
-        return [[image]]
+        return [[_enhance_span_for_ocr(image)]]
 
     # Ước lượng nền giấy cục bộ: nét chữ tối bị closing lấp sạch nên nền bóng tối vẫn tách rõ chữ.
     local_bg = cv2.morphologyEx(
         gray,
         cv2.MORPH_CLOSE,
-        cv2.getStructuringElement(cv2.MORPH_RECT, (25, 15)),
+        cv2.getStructuringElement(cv2.MORPH_RECT, (29, 15)),
     )
-    ink = (local_bg.astype(np.int16) - gray.astype(np.int16)) >= 22
+    ink = (local_bg.astype(np.int16) - gray.astype(np.int16)) >= 18
 
-    # Ngưỡng col_sum >= 3 bỏ qua các đường kẻ ngang 1-2px bị xoay nghiêng trong bảng.
+    # Ngưỡng col_sum >= 2; bỏ qua các cột đường kẻ dọc liền mạch > 85% chiều cao.
     col_sum = ink.sum(axis=0)
-    col_active = (col_sum >= 3) & (col_sum < max(12, int(h * 0.72)))
-    col_gap = max(16, min(24, h // 2))
+    col_active = (col_sum >= 2) & (col_sum < max(12, int(h * 0.85)))
+    col_gap = max(16, min(26, h // 2))
 
     x_ranges: list[tuple[int, int]] = []
     start_x: int | None = None
@@ -127,14 +359,27 @@ def segment_row_lines(image) -> list[list]:
         x_ranges.append((max(0, start_x - 4), min(w, last_x + 5)))
 
     if not x_ranges:
-        return [[image]]
+        return [[_enhance_span_for_ocr(image)]]
 
     cells: list[tuple[int, int, int, int, object]] = []
     for x1, x2 in x_ranges:
         cw = x2 - x1
         sub_ink = ink[:, x1:x2]
         row_sum = sub_ink.sum(axis=1)
-        row_active = (row_sum >= 2) & (row_sum < max(8, int(cw * 0.72)))
+        # Giữ nguyên các dòng chữ in đậm ngang cột; chỉ loại đường kẻ bảng mảnh (<=3px) phủ >= 92% cột.
+        row_active = row_sum >= 2
+        thick_rule = row_sum >= max(16, int(cw * 0.92))
+        yr = 0
+        while yr < h:
+            if thick_rule[yr]:
+                ye = yr
+                while ye < h and thick_rule[ye]:
+                    ye += 1
+                if (ye - yr) <= 3:
+                    row_active[yr:ye] = False
+                yr = ye
+            else:
+                yr += 1
         y_start: int | None = None
         for y, active in enumerate(row_active):
             if active and y_start is None:
@@ -144,13 +389,17 @@ def segment_row_lines(image) -> list[list]:
                 span_h = y_end - y_start
                 # Bỏ qua dải kẻ ngang mỏng bị lẫn ở rìa trên/dưới crop.
                 if span_h >= 11 or (span_h >= 8 and cw < 120):
-                    cy1 = max(0, y_start - 3)
-                    cy2 = min(h, y_end + 3)
-                    cells.append((cy1, cy2, x1, x2, image.crop((x1, cy1, x2, cy2))))
+                    for sy1, sy2 in _split_tall_cell_ranges(sub_ink, y_start, y_end, cw):
+                        if (sy2 - sy1) < 8:
+                            continue
+                        cy1 = max(0, sy1 - 4)
+                        cy2 = min(h, sy2 + 4)
+                        raw_crop = image.crop((x1, cy1, x2, cy2))
+                        cells.append((cy1, cy2, x1, x2, _enhance_span_for_ocr(raw_crop)))
                 y_start = None
 
     if not cells:
-        return [[image]]
+        return [[_enhance_span_for_ocr(image)]]
 
     cells.sort(key=lambda c: ((c[0] + c[1]) / 2.0, c[2]))
     grouped: list[list[tuple[int, int, int, int, object]]] = []
@@ -159,7 +408,7 @@ def segment_row_lines(image) -> list[list]:
         placed = False
         for grp in grouped:
             grp_cy = sum((c[0] + c[1]) / 2.0 for c in grp) / len(grp)
-            if abs(cy - grp_cy) <= 14.0:
+            if abs(cy - grp_cy) <= 13.0:
                 grp.append(cell)
                 placed = True
                 break
@@ -380,8 +629,9 @@ class YoloDetector:
             bound_x2, bound_y2 = image.size
 
         try:
+            infer_for_yolo = _normalize_document_for_yolo(infer_image)
             results = self._model.predict(
-                infer_image,
+                infer_for_yolo,
                 conf=settings.yolo_confidence,
                 iou=settings.yolo_iou,
                 verbose=False,
@@ -415,12 +665,13 @@ class YoloDetector:
 
                 raw_boxes.append((conf, x1, y1, x2, y2))
 
-        # Loại bỏ các box con nằm lọt bên trong box lớn hơn có confidence cao hơn
-        # (giảm nhiễu khi IoU chuẩn < 0.45 nhưng >65% diện tích box nhỏ bị bao phủ).
+        # Loại bỏ các box con nằm lọt bên trong box lớn hơn hoặc trùng cùng 1 hàng có confidence cao hơn.
         raw_boxes.sort(key=lambda item: item[0], reverse=True)
         kept: list[tuple[int, int, int, int]] = []
         for _conf, x1, y1, x2, y2 in raw_boxes:
             area_curr = max(1, (x2 - x1) * (y2 - y1))
+            w_curr = max(1, x2 - x1)
+            h_curr = max(1, y2 - y1)
             contained = False
             for kx1, ky1, kx2, ky2 in kept:
                 ix1 = max(x1, kx1)
@@ -430,7 +681,11 @@ class YoloDetector:
                 if ix2 > ix1 and iy2 > iy1:
                     inter = (ix2 - ix1) * (iy2 - iy1)
                     area_kept = max(1, (kx2 - kx1) * (ky2 - ky1))
-                    if inter / min(area_curr, area_kept) >= 0.65:
+                    w_overlap = (ix2 - ix1) / min(w_curr, max(1, kx2 - kx1))
+                    h_overlap = (iy2 - iy1) / min(h_curr, max(1, ky2 - ky1))
+                    if inter / min(area_curr, area_kept) >= 0.65 or (
+                        h_overlap >= 0.72 and w_overlap >= 0.70
+                    ):
                         contained = True
                         break
             if not contained:
@@ -513,18 +768,36 @@ class VietOcrEngine:
         return split_into_text_lines(str(text or ""))
 
     def read_batch(self, images: list) -> list[str]:
-        """Đọc hàng loạt ảnh crop nhỏ bằng batch nếu khả dụng để tăng tốc CPU."""
+        """Đọc hàng loạt ảnh crop bằng nhóm tỷ lệ gần nhau để tránh padding đen gây ảo giác."""
         if not images or not self.available():
             return [""] * len(images)
-        try:
-            results = self._predictor.predict_batch(images)
-            return [str(r or "").strip() for r in results]
-        except Exception:
-            out: list[str] = []
-            for img in images:
-                lines = self.read(img)
-                out.append(" ".join(lines).strip())
-            return out
+
+        def _aspect_w(item: tuple[int, object]) -> int:
+            w, h = item[1].size
+            return round((w * 32.0) / max(1, h))
+
+        indexed = sorted(enumerate(images), key=_aspect_w)
+        out = [""] * len(images)
+        i = 0
+        while i < len(indexed):
+            base_w = _aspect_w(indexed[i])
+            bucket: list[tuple[int, object]] = []
+            while (
+                i < len(indexed)
+                and _aspect_w(indexed[i]) <= max(base_w * 1.25, base_w + 32)
+                and len(bucket) < 8
+            ):
+                bucket.append(indexed[i])
+                i += 1
+            batch_imgs = [b[1] for b in bucket]
+            try:
+                preds = self._predictor.predict_batch(batch_imgs)
+                for (orig_idx, _), txt in zip(bucket, preds):
+                    out[orig_idx] = str(txt or "").strip()
+            except Exception:
+                for orig_idx, img in bucket:
+                    out[orig_idx] = " ".join(self.read(img)).strip()
+        return out
 
 
 class RapidOcrEngine:

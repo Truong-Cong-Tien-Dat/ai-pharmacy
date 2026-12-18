@@ -64,7 +64,7 @@ class ReviewScreen extends StatelessWidget {
             const SizedBox(height: 18),
             _SummaryHeader(
               prescriptionNo: prescription.prescriptionNo,
-              matchedCount: provider.selectableCount,
+              matchedCount: provider.foundInStockCount,
               totalCount: items.where((i) => !i.isRejected).length,
               estimatedTotal: provider.estimatedTotal,
             ),
@@ -621,8 +621,19 @@ class _IssueNotice extends StatelessWidget {
   Widget build(BuildContext context) {
     final provider = context.watch<PrescriptionProvider>();
 
-    final missingChoices = provider.reviewItems
-        .where((item) => item.needsChoice)
+    final unitConfirmCount = provider.reviewItems
+        .where((item) => item.needsChoice && item.hasDirectCatalogMatch)
+        .length;
+    final ingredientSuggestionCount = provider.reviewItems
+        .where(
+          (item) =>
+              item.needsChoice &&
+              !item.hasDirectCatalogMatch &&
+              item.suggestions.isNotEmpty,
+        )
+        .length;
+    final notFoundCount = provider.reviewItems
+        .where((item) => item.needsChoice && item.suggestions.isEmpty)
         .length;
     final stockIssues = provider.reviewItems
         .where((item) => item.exceedsStock)
@@ -632,8 +643,12 @@ class _IssueNotice extends StatelessWidget {
         .length;
 
     final messages = <String>[
-      if (missingChoices > 0)
-        '$missingChoices thuốc chưa tìm thấy - chọn sản phẩm tương tự hoặc bỏ qua',
+      if (unitConfirmCount > 0)
+        '$unitConfirmCount thuốc đã có trong kho nhưng lệch đơn vị - chọn sản phẩm bên dưới để xác nhận quy đổi',
+      if (ingredientSuggestionCount > 0)
+        '$ingredientSuggestionCount thuốc có gợi ý cùng hoạt chất - kiểm tra và chọn sản phẩm phù hợp',
+      if (notFoundCount > 0)
+        '$notFoundCount thuốc chưa tìm thấy trong kho - chọn sản phẩm khác hoặc bỏ qua',
       if (missingQty > 0)
         '$missingQty thuốc chưa rõ số lượng - vui lòng nhập số lượng',
       if (stockIssues > 0)
@@ -939,7 +954,9 @@ class _ItemHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (badge, color) = item.needsChoice
+    final (badge, color) = item.hasDirectCatalogMatch
+        ? ('Xác nhận đơn vị', AppTheme.warning)
+        : item.needsChoice
         ? ('Cần chọn', AppTheme.warning)
         : item.exceedsStock
         ? ('Thiếu hàng', AppTheme.error)
@@ -971,7 +988,18 @@ class _ItemHeader extends StatelessWidget {
                     height: 1.3,
                   ),
                 ),
-                if (item.medicineName != null &&
+                if (item.hasDirectCatalogMatch) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    'Khớp kho: ${item.suggestions.first.name}'
+                    ' · ${formatMatchScore(item.suggestions.first.matchScore)}',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: AppTheme.primaryDark,
+                    ),
+                  ),
+                ] else if (item.medicineName != null &&
                     item.medicineName != item.detectedName) ...[
                   const SizedBox(height: 2),
                   Text(

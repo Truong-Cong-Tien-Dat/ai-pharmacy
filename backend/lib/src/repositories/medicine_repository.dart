@@ -4,6 +4,7 @@ library;
 import '../db/database.dart';
 import '../models/models.dart';
 import '../utils/response.dart';
+import '../utils/text_normalizer.dart';
 
 class MedicineRepository {
   const MedicineRepository(this._db);
@@ -26,7 +27,15 @@ class MedicineRepository {
     LEFT JOIN medicine_categories c ON c.id = m.category_id
   ''';
 
-  ({String clause, List<Object?> params}) _buildMedicineWhere({
+  static String _normSql(String column) =>
+      "REPLACE(LOWER(COALESCE($column, '')), 'đ', 'd')";
+
+  ({
+    String clause,
+    List<Object?> params,
+    String orderBy,
+    List<Object?> orderParams,
+  }) _buildSearchFilterAndOrder({
     String? search,
     int? categoryId,
     bool inStockOnly = false,
@@ -45,15 +54,36 @@ class MedicineRepository {
     if (inStockOnly) {
       where.add('COALESCE(i.quantity, 0) > 0');
     }
+
+    var orderBy = 'ORDER BY m.name ASC';
+    var orderParams = const <Object?>[];
+
     if (search != null && search.trim().isNotEmpty) {
-      // LIKE trước (mục 11: chưa cần Elasticsearch), thêm so khớp
-      // trên generic_name và brand_name để tìm được cả hoạt chất lẫn hãng.
-      final keyword = '%${search.trim()}%';
-      where.add(
-        '(m.name LIKE ? OR m.generic_name LIKE ? OR '
-        'm.brand_name LIKE ? OR m.search_key LIKE ?)',
-      );
-      params.addAll([keyword, keyword, keyword, keyword.toLowerCase()]);
+      final folded = foldVietnameseSearch(search);
+      if (folded.isNotEmpty) {
+        final escaped = escapeSqlLikePattern(folded);
+        final prefix = '$escaped%';
+        final contains = '%$escaped%';
+        where.add(
+          "(${_normSql('m.name')} LIKE ? ESCAPE '!' "
+          "OR ${_normSql('m.search_key')} LIKE ? ESCAPE '!' "
+          "OR ${_normSql('m.generic_name')} LIKE ? ESCAPE '!' "
+          "OR ${_normSql('m.brand_name')} LIKE ? ESCAPE '!')",
+        );
+        params.addAll([contains, contains, contains, contains]);
+        orderBy = '''
+          ORDER BY
+            CASE
+              WHEN (${_normSql('m.name')} LIKE ? ESCAPE '!'
+                    OR ${_normSql('m.search_key')} LIKE ? ESCAPE '!') THEN 0
+              WHEN (${_normSql('m.name')} LIKE ? ESCAPE '!'
+                    OR ${_normSql('m.search_key')} LIKE ? ESCAPE '!') THEN 1
+              ELSE 2
+            END,
+            m.name ASC
+        ''';
+        orderParams = [prefix, prefix, contains, contains];
+      }
     }
 
     return (
@@ -61,7 +91,65 @@ class MedicineRepository {
           ? ''
           : 'WHERE ${where.map((w) => '($w)').join(' AND ')}',
       params: params,
+      orderBy: orderBy,
+      orderParams: orderParams,
     );
+  }
+
+  /// Xếp hạng danh sách thuốc thuần Dart theo đúng chuẩn tìm kiếm không dấu:
+  /// 0: name bắt đầu bằng từ khoá; 1: name chứa từ khoá;
+  /// 2: khớp trong generic_name hoặc brand_name; cùng mức xếp theo name ASC.
+  static List<Medicine> rankSearchMatches(
+    String query,
+    List<Medicine> candidates, {
+    bool activeOnly = true,
+    int? limit,
+  }) {
+    final normQuery = foldVietnameseSearch(query);
+    if (normQuery.isEmpty) {
+      final list = candidates.where((m) => !activeOnly || m.isActive).toList()
+        ..sort(
+          (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+        );
+      return limit != null && list.length > limit
+          ? list.sublist(0, limit)
+          : list;
+    }
+
+    final scored = <({int rank, Medicine medicine})>[];
+    for (final medicine in candidates) {
+      if (activeOnly && !medicine.isActive) continue;
+      final normName = foldVietnameseSearch(medicine.name);
+      final normGeneric = foldVietnameseSearch(medicine.genericName ?? '');
+      final normBrand = foldVietnameseSearch(medicine.brandName ?? '');
+
+      int? rank;
+      if (normName.startsWith(normQuery)) {
+        rank = 0;
+      } else if (normName.contains(normQuery)) {
+        rank = 1;
+      } else if (normGeneric.contains(normQuery) ||
+          normBrand.contains(normQuery)) {
+        rank = 2;
+      }
+      if (rank != null) {
+        scored.add((rank: rank, medicine: medicine));
+      }
+    }
+
+    scored.sort((a, b) {
+      final rankCmp = a.rank.compareTo(b.rank);
+      if (rankCmp != 0) return rankCmp;
+      return a.medicine.name
+          .toLowerCase()
+          .compareTo(b.medicine.name.toLowerCase());
+    });
+
+    final ranked = scored.map((e) => e.medicine).toList();
+    if (limit != null && ranked.length > limit) {
+      return ranked.sublist(0, limit);
+    }
+    return ranked;
   }
 
   /// Danh sách thuốc có phân trang + search + filter (mục 31).
@@ -73,7 +161,7 @@ class MedicineRepository {
     int page = 1,
     int limit = 20,
   }) async {
-    final filter = _buildMedicineWhere(
+    final filter = _buildSearchFilterAndOrder(
       search: search,
       categoryId: categoryId,
       inStockOnly: inStockOnly,
@@ -89,8 +177,8 @@ class MedicineRepository {
     final offset = (page - 1) * limit;
     final dataResult = await _db.query(
       'SELECT $_selectColumns $_fromJoin ${filter.clause} '
-      'ORDER BY m.name ASC LIMIT ? OFFSET ?',
-      [...filter.params, limit, offset],
+      '${filter.orderBy} LIMIT ? OFFSET ?',
+      [...filter.params, ...filter.orderParams, limit, offset],
     );
 
     return (
@@ -179,7 +267,7 @@ class MedicineRepository {
         description,
         price,
         imageUrl,
-        name.toLowerCase().trim(),
+        foldVietnameseSearch(name),
         saleClassification,
         classificationSource,
         classifiedBy,
@@ -246,7 +334,7 @@ class MedicineRepository {
     if (categoryId != null) set('category_id', categoryId);
     if (name != null) {
       set('name', name);
-      set('search_key', name.toLowerCase().trim());
+      set('search_key', foldVietnameseSearch(name));
     }
     if (genericName != null) set('generic_name', genericName);
     if (brandName != null) set('brand_name', brandName);
@@ -353,7 +441,7 @@ class MedicineRepository {
     int page = 1,
     int limit = 50,
   }) async {
-    final filter = _buildMedicineWhere(
+    final filter = _buildSearchFilterAndOrder(
       search: search,
       activeOnly: activeOnly,
     );
@@ -373,8 +461,8 @@ class MedicineRepository {
     final offset = (page - 1) * limit;
     final dataResult = await _db.query(
       'SELECT $_selectColumns $inventoryFrom ${filter.clause} '
-      'ORDER BY m.name ASC LIMIT ? OFFSET ?',
-      [...filter.params, limit, offset],
+      '${filter.orderBy} LIMIT ? OFFSET ?',
+      [...filter.params, ...filter.orderParams, limit, offset],
     );
 
     return (

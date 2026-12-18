@@ -24,7 +24,7 @@ Future<Response> handleMedicinesCollection(
       final query = context.request.uri.queryParameters;
       final page = Validator.pageParam(context);
       final limit = Validator.limitParam(context, fallback: 20, max: 100);
-      final search = query['search']?.trim();
+      final search = (query['q'] ?? query['search'])?.trim();
       final categoryId = int.tryParse(query['category_id'] ?? '');
 
       if (query['category_id'] != null && categoryId == null) {
@@ -35,6 +35,7 @@ Future<Response> handleMedicinesCollection(
         search: (search == null || search.isEmpty) ? null : search,
         categoryId: categoryId,
         inStockOnly: query['in_stock'] == 'true' || query['in_stock'] == '1',
+        activeOnly: !requireAdminOnGet,
         page: page,
         limit: limit,
       );

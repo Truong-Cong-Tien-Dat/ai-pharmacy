@@ -75,13 +75,17 @@ class PrescriptionProvider extends ChangeNotifier {
     return total;
   }
 
-  /// Số dòng dùng được để đưa vào đơn.
+  /// Số dòng dùng được để đưa vào đơn (đã chọn sản phẩm cụ thể).
   int get selectableCount => reviewItems
       .where(
         (item) =>
             item.isMatched && !item.exceedsStock && item.effectiveQuantity > 0,
       )
       .length;
+
+  /// Số dòng đã có thuốc khớp trong kho (kể cả dòng lệch đơn vị chờ xác nhận).
+  int get foundInStockCount =>
+      reviewItems.where((item) => item.isFoundInStock).length;
 
   /// Có gì cần cảnh báo người dùng không (thiếu hàng, chưa chọn sản phẩm).
   bool get hasIssues => reviewItems.any(
@@ -267,15 +271,28 @@ class PrescriptionProvider extends ChangeNotifier {
     final targetUnit = (suggestion.unit ?? current.unit ?? 'Hộp').trim();
     final spec = (suggestion.packagingSpec ?? '').trim();
     final specPart = spec.isNotEmpty ? ' ($spec)' : '';
-    final lowerUnit = detectedUnit.toLowerCase();
+    final lowerUnit = detectedUnit.toLowerCase().trim();
+    final isPill = lowerUnit == 'viên' ||
+        lowerUnit == 'vien' ||
+        lowerUnit == 'tab' ||
+        lowerUnit == 'tablet' ||
+        lowerUnit == 'cap' ||
+        lowerUnit == 'capsule';
+    final isSachet = lowerUnit == 'gói' ||
+        lowerUnit == 'goi' ||
+        lowerUnit == 'sachet';
+    final isAmpoule = lowerUnit == 'ống' ||
+        lowerUnit == 'ong' ||
+        lowerUnit == 'amp' ||
+        lowerUnit == 'ampoule';
 
-    if ((lowerUnit == 'viên' ||
-            lowerUnit == 'vien' ||
-            lowerUnit == 'gói' ||
-            lowerUnit == 'goi') &&
+    if ((isPill || isSachet || isAmpoule) &&
         (suggestion.unitsPerPack ?? 0) > 0) {
-      final smallLabel =
-          (lowerUnit == 'gói' || lowerUnit == 'goi') ? 'gói' : 'viên';
+      final smallLabel = isSachet
+          ? 'gói'
+          : isAmpoule
+              ? 'ống'
+              : 'viên';
       return 'Đã quy đổi tự động: $detectedQty $detectedUnit ÷ '
           '${suggestion.unitsPerPack} $smallLabel/$targetUnit$specPart → '
           'Đề xuất $convertedQuantity $targetUnit';

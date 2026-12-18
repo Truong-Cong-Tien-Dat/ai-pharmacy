@@ -12,6 +12,7 @@ import '../db/database.dart';
 import '../models/enums.dart';
 import '../utils/medicine_matcher.dart';
 import '../utils/response.dart';
+import '../utils/text_normalizer.dart';
 import 'ai_service_client.dart';
 
 /// Một dòng trong kết quả matching đã sẵn sàng hiển thị cho user
@@ -173,6 +174,23 @@ class PrescriptionDetail {
       .where((i) => i.isMatched && !i.isRejected && !i.exceedsStock)
       .length;
 
+  /// Số dòng đã có thuốc khớp trong kho (bao gồm cả dòng khớp trực tiếp nhưng
+  /// lệch đơn vị tính đang chờ người dùng bấm xác nhận quy đổi).
+  int get inStockCount => items
+      .where(
+        (i) =>
+            !i.isRejected &&
+            ((i.isMatched && !i.exceedsStock) ||
+                (i.status == PrescriptionItemStatus.partialMatch &&
+                    i.suggestions.any(
+                      (s) =>
+                          s.matchType != 'SAME_INGREDIENT' &&
+                          s.matchType != 'PARTIAL_INGREDIENT' &&
+                          s.stock > 0,
+                    ))),
+      )
+      .length;
+
   int get availableCount => items.where((i) => !i.isRejected).length;
 
   Map<String, dynamic> toJson() => {
@@ -183,6 +201,7 @@ class PrescriptionDetail {
     'image_url': imageUrl == null ? null : '/api/v1/prescriptions/$id/image',
     'error_message': errorMessage,
     'matched_count': matchedCount,
+    'in_stock_count': inStockCount,
     'available_count': availableCount,
     'estimated_total': estimatedTotal,
     'items': items.map((i) => i.toJson()).toList(),
@@ -268,16 +287,54 @@ class PrescriptionService {
       return;
     }
 
-    // Bước 5-8: lưu dữ liệu thô, khớp thuốc, kiểm tra tồn kho.
-    for (final detected in result.medicines) {
-      final match = detected.name.isEmpty
+    final filteredMedicines = filterNonMedicineDetections(result.medicines);
+    if (filteredMedicines.isEmpty) {
+      await _markFailed(
+        prescriptionId,
+        'AI không nhận diện được thuốc nào trong ảnh. '
+        'Vui lòng chụp rõ, chính giữa khung hình.',
+      );
+      return;
+    }
+
+    // Bước 5-8: đối chiếu kho, khử trùng dòng trùng do box YOLO nghiêng/chồng, rồi lưu DB.
+    final prepared = <({
+      AiDetectedMedicine detected,
+      String cleanName,
+      int? effectiveQuantity,
+      String? effectiveUnit,
+      List<String> effectiveWarnings,
+      MatchResult match,
+      PrescriptionItemStatus itemStatus,
+      int? assignedMedicineId,
+      int? primaryMedicineId,
+      String? itemNumber,
+      int richnessScore,
+    })>[];
+
+    for (final detected in filteredMedicines) {
+      final trailing = _matcher.extractTrailingQuantityAndUnit(detected.name);
+      final cleanName = trailing.cleanName.isNotEmpty
+          ? trailing.cleanName
+          : detected.name;
+      final effectiveQuantity = detected.quantity ?? trailing.quantity;
+      final effectiveUnit = (detected.unit?.trim().isNotEmpty ?? false)
+          ? detected.unit
+          : trailing.unit;
+      final effectiveWarnings =
+          detected.quantity == null && effectiveQuantity != null
+              ? detected.warnings
+                  .where((w) => w != 'QUANTITY_UNCERTAIN')
+                  .toList(growable: false)
+              : detected.warnings;
+      final match = cleanName.isEmpty
           ? const MatchResult(status: MatchStatus.notFound)
           : await _matchMedicine(
-              detected.name,
+              cleanName,
               strength: detected.strength,
-              unit: detected.unit,
+              unit: effectiveUnit,
               dosageForm: detected.dosageForm,
-              detectedQuantity: detected.quantity,
+              detectedQuantity: effectiveQuantity,
             );
       final hasUnitMismatch = match.candidate?.unitMismatch == true;
       final itemStatus = match.candidate == null
@@ -288,6 +345,58 @@ class PrescriptionService {
       final assignedMedicineId =
           hasUnitMismatch ? null : match.candidate?.medicineId;
 
+      final primaryMedicineId = match.candidate?.medicineId ??
+          (match.alternatives.isNotEmpty &&
+                  match.alternatives.first.matchType == 'SAME_INGREDIENT'
+              ? match.alternatives.first.medicineId
+              : null);
+
+      final itemNumber = _extractLeadingItemNumber(detected.rawText) ??
+          _extractLeadingItemNumber(detected.name);
+      final richnessScore = _scoreScanEntryRichness(
+        cleanName: cleanName,
+        strength: detected.strength,
+        effectiveQuantity: effectiveQuantity,
+        effectiveUnit: effectiveUnit,
+        match: match,
+      );
+
+      final entry = (
+        detected: detected,
+        cleanName: cleanName,
+        effectiveQuantity: effectiveQuantity,
+        effectiveUnit: effectiveUnit,
+        effectiveWarnings: effectiveWarnings,
+        match: match,
+        itemStatus: itemStatus,
+        assignedMedicineId: assignedMedicineId,
+        primaryMedicineId: primaryMedicineId,
+        itemNumber: itemNumber,
+        richnessScore: richnessScore,
+      );
+
+      final dupIdx = prepared.indexWhere(
+        (existing) => _areDuplicateScanEntries(
+          nameA: existing.cleanName,
+          itemNumberA: existing.itemNumber,
+          medicineIdA: existing.primaryMedicineId,
+          bboxA: existing.detected.bbox,
+          nameB: entry.cleanName,
+          itemNumberB: entry.itemNumber,
+          medicineIdB: entry.primaryMedicineId,
+          bboxB: entry.detected.bbox,
+        ),
+      );
+      if (dupIdx >= 0) {
+        if (entry.richnessScore > prepared[dupIdx].richnessScore) {
+          prepared[dupIdx] = entry;
+        }
+      } else {
+        prepared.add(entry);
+      }
+    }
+
+    for (final entry in prepared) {
       await _db.query(
         '''
         INSERT INTO prescription_items
@@ -299,19 +408,19 @@ class PrescriptionService {
         ''',
         [
           prescriptionId,
-          detected.name,
-          detected.quantity,
-          assignedMedicineId,
-          match.candidate?.score,
+          entry.cleanName,
+          entry.effectiveQuantity,
+          entry.assignedMedicineId,
+          entry.match.candidate?.score,
           null,
-          itemStatus.value,
-          detected.strength,
-          detected.unit,
-          detected.dosageForm,
-          detected.rawText,
-          detected.bbox == null ? null : jsonEncode(detected.bbox),
-          jsonEncode(detected.warnings),
-          itemStatus.value,
+          entry.itemStatus.value,
+          entry.detected.strength,
+          entry.effectiveUnit,
+          entry.detected.dosageForm,
+          entry.detected.rawText,
+          entry.detected.bbox == null ? null : jsonEncode(entry.detected.bbox),
+          jsonEncode(entry.effectiveWarnings),
+          entry.itemStatus.value,
         ],
       );
     }
@@ -345,14 +454,20 @@ class PrescriptionService {
     int? detectedQuantity,
     SqlExecutor? executor,
   }) async {
-    final rows = await _loadCandidates(detectedName, executor: executor);
+    final trailing = _matcher.extractTrailingQuantityAndUnit(detectedName);
+    final effectiveName =
+        trailing.cleanName.isNotEmpty ? trailing.cleanName : detectedName;
+    final effectiveQuantity = detectedQuantity ?? trailing.quantity;
+    final effectiveUnit =
+        (unit?.trim().isNotEmpty ?? false) ? unit : trailing.unit;
+    final rows = await _loadCandidates(effectiveName, executor: executor);
     return rankCandidates(
-      detectedName,
+      effectiveName,
       rows,
       strength: strength,
-      unit: unit,
+      unit: effectiveUnit,
       dosageForm: dosageForm,
-      detectedQuantity: detectedQuantity,
+      detectedQuantity: effectiveQuantity,
     );
   }
 
@@ -420,11 +535,17 @@ class PrescriptionService {
     int? detectedQuantity,
   }) {
     const candidateLimit = 5;
-    if (rows.isEmpty || detectedName.trim().isEmpty) {
+    final trailing = _matcher.extractTrailingQuantityAndUnit(detectedName);
+    final effectiveName =
+        trailing.cleanName.isNotEmpty ? trailing.cleanName : detectedName;
+    final effectiveQuantity = detectedQuantity ?? trailing.quantity;
+    final effectiveUnit =
+        (unit?.trim().isNotEmpty ?? false) ? unit : trailing.unit;
+    if (rows.isEmpty || effectiveName.trim().isEmpty) {
       return const MatchResult(status: MatchStatus.notFound);
     }
 
-    final queryIngredients = _matcher.extractIngredients(detectedName);
+    final queryIngredients = _matcher.extractIngredients(effectiveName);
     final directScored = <MatchCandidate>[];
     final ingredientMatches =
         <({MatchCandidate candidate, IngredientComparison comp})>[];
@@ -463,29 +584,29 @@ class PrescriptionService {
         candidateIngredients,
       );
 
-      final unitMismatch = _matcher.isUnitMismatch(unit, dbUnit);
+      final unitMismatch = _matcher.isUnitMismatch(effectiveUnit, dbUnit);
       final unitWarning = unitMismatch
-          ? _matcher.buildUnitMismatchWarning(unit!, dbUnit!)
+          ? _matcher.buildUnitMismatchWarning(effectiveUnit!, dbUnit!)
           : null;
       final suggestedConvertedQuantity = unitMismatch
           ? _matcher.computeSuggestedConvertedQuantity(
-              detectedQuantity: detectedQuantity,
-              detectedUnit: unit,
+              detectedQuantity: effectiveQuantity,
+              detectedUnit: effectiveUnit,
               dbUnit: dbUnit,
               unitsPerPack: unitsPerPack,
               blistersPerPack: blistersPerPack,
             )
           : null;
 
-      final nameScore = _matcher.score(detectedName, name);
-      var genericScore = _matcher.genericScore(detectedName, generic);
+      final nameScore = _matcher.score(effectiveName, name);
+      var genericScore = _matcher.genericScore(effectiveName, generic);
       if (ingredientComp != null) {
         final ingScore = ingredientComp.isSame ? 1.0 : ingredientComp.ratio;
         if (ingScore > genericScore) genericScore = ingScore;
       }
-      final brandScore = _matcher.brandScore(detectedName, brand);
+      final brandScore = _matcher.brandScore(effectiveName, brand);
       final dosageScore = _dosageScore(
-        normStrength.isNotEmpty ? '$detectedName $strength' : detectedName,
+        normStrength.isNotEmpty ? '$effectiveName $strength' : effectiveName,
         dosage,
       );
 
@@ -971,7 +1092,9 @@ class PrescriptionService {
         }
         final source = sourceById[input.itemId]!;
         final product = medicine.first;
-        final sourceName = (source['detected_name'] ?? '').toString().trim();
+        final rawSourceName = (source['detected_name'] ?? '').toString().trim();
+        final sourceName =
+            _matcher.extractTrailingQuantityAndUnit(rawSourceName).cleanName;
         final existingMedicineId = source['medicine_id'] as int?;
         final nameMatches = sourceName.isNotEmpty &&
             _matcher.score(sourceName, (product['name'] ?? '').toString()) >=
@@ -1236,6 +1359,199 @@ class PrescriptionService {
     ).allMatches(dbDosage).map((m) => m.group(1)!).toSet();
     if (detectedNumbers.intersection(dbNumbers).isNotEmpty) return 0.6;
     return 0;
+  }
+
+  static final RegExp _leadingItemNumberRe = RegExp(
+    r'^\s*(\d{1,2})\s*[/\.\)]+\s*[A-Za-zÀ-ỹ]',
+    unicode: true,
+  );
+
+  String? _extractLeadingItemNumber(String? text) {
+    if (text == null || text.trim().isEmpty) return null;
+    for (final line in text.split('\n')) {
+      final match = _leadingItemNumberRe.firstMatch(line);
+      if (match != null) return match.group(1);
+    }
+    return null;
+  }
+
+  int _scoreScanEntryRichness({
+    required String cleanName,
+    required String? strength,
+    required int? effectiveQuantity,
+    required String? effectiveUnit,
+    required MatchResult match,
+  }) {
+    var score = 0;
+    if (effectiveQuantity != null &&
+        effectiveQuantity > 0 &&
+        (effectiveUnit?.trim().isNotEmpty ?? false)) {
+      score += 1000;
+    } else if (effectiveQuantity != null && effectiveQuantity > 0) {
+      score += 400;
+    }
+    if (strength != null && strength.trim().isNotEmpty) {
+      score += 100;
+    }
+    score += ((match.candidate?.score ?? 0) * 100).round();
+    if (_matcher.extractIngredients(cleanName).isNotEmpty) {
+      score += 10;
+    }
+    score += (cleanName.length.clamp(0, 40) ~/ 4);
+    return score;
+  }
+
+  bool _areDuplicateScanEntries({
+    required String nameA,
+    required String? itemNumberA,
+    required int? medicineIdA,
+    required List<int>? bboxA,
+    required String nameB,
+    required String? itemNumberB,
+    required int? medicineIdB,
+    required List<int>? bboxB,
+  }) {
+    if (itemNumberA != null && itemNumberB != null && itemNumberA == itemNumberB) {
+      return true;
+    }
+    final nameSim = _matcher.score(nameA, nameB);
+    final shareDrugToken = _shareDistinctDrugToken(nameA, nameB);
+    final vOverlap = _bboxVerticalOverlap(bboxA, bboxB);
+
+    if (medicineIdA != null &&
+        medicineIdB != null &&
+        medicineIdA == medicineIdB &&
+        (nameSim >= 0.45 || shareDrugToken || vOverlap >= 0.20)) {
+      return true;
+    }
+    if (vOverlap >= 0.55 && (nameSim >= 0.60 || shareDrugToken)) {
+      return true;
+    }
+    return false;
+  }
+
+  bool _shareDistinctDrugToken(String a, String b) {
+    final tokensA = _matcher
+        .extractSearchKeywords(a)
+        .where((t) => t.length >= 6)
+        .toSet();
+    final tokensB = _matcher
+        .extractSearchKeywords(b)
+        .where((t) => t.length >= 6)
+        .toSet();
+    return tokensA.intersection(tokensB).isNotEmpty;
+  }
+
+  double _bboxVerticalOverlap(List<int>? a, List<int>? b) {
+    if (a == null || b == null || a.length < 4 || b.length < 4) return 0;
+    final top = a[1] > b[1] ? a[1] : b[1];
+    final bottom = a[3] < b[3] ? a[3] : b[3];
+    if (bottom <= top) return 0;
+    final hA = a[3] - a[1];
+    final hB = b[3] - b[1];
+    final minH = hA < hB ? hA : hB;
+    if (minH <= 0) return 0;
+    return (bottom - top) / minH;
+  }
+
+  static final RegExp _sectionStartAnchorRe = RegExp(
+    r'\bth[u]?[o]?c\s*d[i]?eu\s*tr[il]?\b|\bthuoc\s*dieu\s*tri\b',
+  );
+
+  static final RegExp _sectionEndAnchorRe = RegExp(
+    r'\b(?:loi\s*dan|kham\s*lai|bac\s*si\s*/\s*y\s*si|(?:bac|y)\s*si\s*kham|'
+    r'vi\s*su\s*an\s*toan|tong\s*dai)\b',
+  );
+
+  static final RegExp _postMedFooterRe = RegExp(r'\b(?:bac|y)\s*si\b');
+
+  static final RegExp _adminBlacklistRe = RegExp(
+    r'(?:\b(?:'
+    r'dia\s*chi|chan\s*doan|ho\s*ten|benh\s*nhan|cmnd|cccd|can\s*cuoc|'
+    r'dien\s*thoai|gioi\s*tinh|can\s*nang|mau\s*so|ma\s*don|so\s*phieu|'
+    r'benh\s*vien|loi\s*dan|kham\s*lai|bac\s*si|y\s*si|vi\s*su\s*an\s*toan|'
+    r'tong\s*dai|thuoc\s*dieu\s*tri'
+    r')\b|\btuoi\s*(?:[:\-]|\d{1,3}\b))',
+  );
+
+  static String _foldAdminText(String raw) =>
+      foldVietnameseSearch(raw).replaceAll(RegExp(r'\s+'), ' ').trim();
+
+  static double? _bboxCenterY(List<int>? bbox) {
+    if (bbox == null || bbox.length < 4) return null;
+    return (bbox[1] + bbox[3]) / 2.0;
+  }
+
+  /// Lọc bỏ phần thông tin hành chính/đầu đơn/chân trang và giới hạn vùng theo
+  /// mốc tiêu đề 'Thuốc điều trị' -> chân trang ('Lời dặn', 'Khám lại', 'Bác sĩ', 'Tổng đài').
+  List<AiDetectedMedicine> filterNonMedicineDetections(
+    List<AiDetectedMedicine> detections,
+  ) {
+    if (detections.isEmpty) return const [];
+
+    final indexed = detections.asMap().entries.toList(growable: false);
+    final hasAllBoxes = indexed.every((e) => _bboxCenterY(e.value.bbox) != null);
+    if (hasAllBoxes) {
+      indexed.sort(
+        (a, b) => _bboxCenterY(a.value.bbox)!.compareTo(_bboxCenterY(b.value.bbox)!),
+      );
+    }
+
+    int startAfterPos = -1;
+    for (var i = 0; i < indexed.length; i++) {
+      final combined = _foldAdminText(
+        '${indexed[i].value.name}\n${indexed[i].value.rawText ?? ''}',
+      );
+      if (_sectionStartAnchorRe.hasMatch(combined)) {
+        startAfterPos = i;
+        break;
+      }
+    }
+
+    var endAtPos = indexed.length;
+    var seenMedicine = false;
+    for (var i = startAfterPos + 1; i < indexed.length; i++) {
+      final item = indexed[i].value;
+      final combined = _foldAdminText(
+        '${item.name}\n${item.rawText ?? ''}',
+      );
+      if (_sectionEndAnchorRe.hasMatch(combined) ||
+          (seenMedicine && _postMedFooterRe.hasMatch(combined))) {
+        endAtPos = i;
+        break;
+      }
+      if (!_isAdminDetection(item)) {
+        seenMedicine = true;
+      }
+    }
+
+    final kept = <AiDetectedMedicine>[];
+    for (var i = startAfterPos + 1; i < endAtPos; i++) {
+      final item = indexed[i].value;
+      if (_isAdminDetection(item)) continue;
+      kept.add(item);
+    }
+    return kept;
+  }
+
+  bool _isAdminDetection(AiDetectedMedicine item) {
+    final foldedName = _foldAdminText(item.name);
+    if (foldedName.isNotEmpty && _adminBlacklistRe.hasMatch(foldedName)) {
+      return true;
+    }
+    final raw = item.rawText;
+    if (raw != null && raw.trim().isNotEmpty) {
+      final nonEmptyLines = raw
+          .split('\n')
+          .map(_foldAdminText)
+          .where((ln) => ln.isNotEmpty)
+          .toList(growable: false);
+      if (nonEmptyLines.isNotEmpty &&
+          nonEmptyLines.every(_adminBlacklistRe.hasMatch)) {
+        return true;
+      }
+    }
+    return false;
   }
 }
 

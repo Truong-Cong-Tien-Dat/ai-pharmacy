@@ -126,6 +126,7 @@ class Medicine {
     this.unit = 'Hộp',
     this.description,
     this.imageUrl,
+    this.isActive = true,
     this.categoryId,
     this.categoryName,
     this.saleClassification = 'UNKNOWN',
@@ -150,6 +151,7 @@ class Medicine {
   final String unit;
   final String? description;
   final String? imageUrl;
+  final bool isActive;
   final int? categoryId;
   final String? categoryName;
   final String saleClassification;
@@ -190,18 +192,24 @@ class Medicine {
     id: _asInt(json['id'] ?? json['medicine_id']),
     name: (json['name'] ?? json['medicine_name'])?.toString() ?? '',
     price: _asDouble(json['price']),
-    stock: _asInt(json['stock'] ?? json['quantity']),
+    stock: _asInt(json['stock_quantity'] ?? json['stock'] ?? json['quantity']),
     genericName: json['generic_name']?.toString(),
     brandName: json['brand_name']?.toString(),
     dosage: json['dosage']?.toString(),
     unit: json['unit']?.toString() ?? 'Hộp',
     description: json['description']?.toString(),
     imageUrl: AppConfig.resolveImageUrl(json['image_url']?.toString()),
+    isActive: json['is_active'] == null
+        ? true
+        : (json['is_active'] == true || json['is_active'] == 1),
     categoryId: json['category_id'] == null
         ? null
         : _asInt(json['category_id']),
     categoryName: json['category_name']?.toString(),
-    saleClassification: json['sale_classification']?.toString() ?? 'UNKNOWN',
+    saleClassification:
+        (json['sale_classification'] ?? json['prescription_type'])
+                ?.toString() ??
+            'UNKNOWN',
     onlineSaleAllowed: json['online_sale_allowed'] == true ||
         json['online_sale_allowed'] == 1,
     purchaseLimitEnabled: json['purchase_limit_enabled'] == true ||
@@ -662,6 +670,21 @@ class PrescriptionItem {
           status == 'PARTIAL_MATCH' ||
           status == 'CONFIRMED');
 
+  /// Thuốc khớp trực tiếp sản phẩm trong kho (không phải chỉ cùng hoạt chất),
+  /// đang chờ người dùng chạm xác nhận quy đổi đơn vị.
+  bool get hasDirectCatalogMatch =>
+      !isMatched &&
+      !isRejected &&
+      status == 'PARTIAL_MATCH' &&
+      suggestions.any((s) => !s.isIngredientMatch);
+
+  /// Có sẵn sản phẩm khớp trong kho (đã chọn sẵn hoặc chờ xác nhận quy đổi).
+  bool get isFoundInStock =>
+      !isRejected &&
+      ((isMatched && !exceedsStock) ||
+          (status == 'PARTIAL_MATCH' &&
+              suggestions.any((s) => !s.isIngredientMatch && s.stock > 0)));
+
   /// Người dùng đã bỏ dòng này.
   bool get isRejected => status == 'REJECTED';
 
@@ -801,6 +824,7 @@ class Prescription {
     this.errorMessage,
     this.createdAt = '',
     this.matchedCount = 0,
+    this.inStockCount = 0,
     this.availableCount = 0,
     this.items = const [],
     this.reviewStatus = 'PENDING_REVIEW',
@@ -821,8 +845,15 @@ class Prescription {
   /// Số dòng khớp được và còn hàng.
   final int matchedCount;
 
+  /// Số dòng đã tìm thấy trong kho (kể cả dòng lệch đơn vị chờ xác nhận quy đổi).
+  final int inStockCount;
+
   /// Tổng số dòng người dùng chưa bỏ.
   final int availableCount;
+
+  int get displayInStockCount => items.isNotEmpty
+      ? items.where((item) => item.isFoundInStock).length
+      : (inStockCount > 0 ? inStockCount : matchedCount);
 
   final List<PrescriptionItem> items;
   final String reviewStatus;
@@ -868,6 +899,7 @@ class Prescription {
       errorMessage: json['error_message']?.toString(),
       createdAt: json['created_at']?.toString() ?? '',
       matchedCount: _asInt(json['matched_count']),
+      inStockCount: _asInt(json['in_stock_count']),
       availableCount: _asInt(json['available_count']),
       reviewStatus: json['review_status']?.toString() ?? 'PENDING_REVIEW',
       contentVersion: _asInt(json['content_version'], fallback: 1),

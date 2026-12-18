@@ -16,7 +16,7 @@ def test_explicit_dispense_quantity_and_unit_are_separate_from_strength():
     rows = parse_lines(['Paracetamol 500mg | SL: 10 viên'])
     assert rows[0].strength == '500mg'
     assert rows[0].quantity == 10
-    assert rows[0].unit == 'viên'
+    assert rows[0].unit == 'Viên'
     assert rows[0].raw_text
 
 

@@ -6,7 +6,6 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:ai_pharmacy/core/api/api_client.dart';
 import 'package:ai_pharmacy/core/storage/storage_service.dart';
@@ -29,7 +28,9 @@ import 'package:ai_pharmacy/features/prescription/screens/scan_screen.dart';
 import 'package:ai_pharmacy/features/profile/profile_screen.dart';
 import 'package:ai_pharmacy/shared/models/models.dart';
 import 'package:ai_pharmacy/shared/widgets/common_widgets.dart';
+import 'package:ai_pharmacy/shared/widgets/medicine_search_bar.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -1294,6 +1295,28 @@ void main() {
         expect(find.byType(ProductTile), findsNWidgets(2));
         expect(find.text('OTC'), findsOneWidget);
         expect(find.text('Rx'), findsOneWidget);
+        final horizontalFilterFinder = find.ancestor(
+          of: find.text('Còn hàng'),
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w is SingleChildScrollView &&
+                w.scrollDirection == Axis.horizontal,
+          ),
+        );
+        if (viewport.width >= 768) {
+          expect(
+            find.ancestor(
+              of: find.text('Còn hàng'),
+              matching: find.byWidgetPredicate(
+                (w) => w is Wrap && w.spacing == 10 && w.runSpacing == 10,
+              ),
+            ),
+            findsOneWidget,
+          );
+          expect(horizontalFilterFinder, findsNothing);
+        } else {
+          expect(horizontalFilterFinder, findsOneWidget);
+        }
       }
 
       addTearDown(tester.view.resetPhysicalSize);
@@ -2043,6 +2066,358 @@ void main() {
     );
 
     testWidgets(
+      'ReviewScreen auto-converts Ống & Gói to Hộp and displays Cùng hoạt chất for VertiCare 500mg',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 1800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final rxProvider = PrescriptionProvider(client: _FakeApiClient());
+        // ignore: invalid_use_of_visible_for_testing_member
+        rxProvider.seedPrescriptionForTest(
+          Prescription.fromJson({
+            'id': 909,
+            'prescription_no': 'RX00909',
+            'status': 'PROCESSED',
+            'items': [
+              {
+                'id': 1,
+                'detected_name': 'Calci lactat pentahydrat Calcolife 65mg/ml; 10ml',
+                'detected_quantity': 30,
+                'detected_unit': 'Ống',
+                'status': 'PARTIAL_MATCH',
+                'unit_mismatch': true,
+                'suggestions': [
+                  {
+                    'medicine_id': 27,
+                    'name': 'Calcolife 65mg/ml; 10ml',
+                    'unit': 'Hộp',
+                    'packaging_spec': 'Hộp 20 ống uống 10ml',
+                    'units_per_pack': 20,
+                    'suggested_converted_quantity': 2,
+                    'price': 120000,
+                    'stock': 80,
+                    'match_score': 1.0,
+                    'unit_mismatch': true,
+                  },
+                ],
+              },
+              {
+                'id': 2,
+                'detected_name': 'Dexketoprofen Eu-dexfen 25mg Oral Solution 25mg',
+                'detected_quantity': 10,
+                'detected_unit': 'Gói',
+                'status': 'PARTIAL_MATCH',
+                'unit_mismatch': true,
+                'suggestions': [
+                  {
+                    'medicine_id': 29,
+                    'name': 'Eu-dexfen 25mg Oral Solution',
+                    'unit': 'Hộp',
+                    'packaging_spec': 'Hộp 10 gói',
+                    'units_per_pack': 10,
+                    'suggested_converted_quantity': 1,
+                    'price': 110000,
+                    'stock': 80,
+                    'match_score': 1.0,
+                    'unit_mismatch': true,
+                  },
+                ],
+              },
+              {
+                'id': 3,
+                'detected_name': 'Acetylleucine Tanganil 500mg 500mg',
+                'detected_quantity': 20,
+                'detected_unit': 'Viên',
+                'status': 'NOT_FOUND',
+                'suggestion_notice':
+                    'Thuốc không khớp trực tiếp, chỉ gợi ý theo thành phần hoạt chất — vui lòng kiểm tra lại với dược sĩ/bác sĩ trước khi xác nhận',
+                'suggestions': [
+                  {
+                    'medicine_id': 30,
+                    'name': 'VertiCare 500mg',
+                    'unit': 'Hộp',
+                    'packaging_spec': 'Hộp 3 vỉ x 10 viên',
+                    'units_per_pack': 30,
+                    'blisters_per_pack': 3,
+                    'suggested_converted_quantity': 1,
+                    'price': 95000,
+                    'stock': 80,
+                    'match_score': 1.0,
+                    'match_type': 'SAME_INGREDIENT',
+                    'match_label': 'Cùng hoạt chất',
+                    'unit_mismatch': true,
+                  },
+                ],
+              },
+            ],
+          }),
+        );
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<AuthProvider>(
+                create: (_) => AuthProvider(
+                  client: _FakeApiClient(),
+                  storage: _FakeStorage(),
+                ),
+              ),
+              ChangeNotifierProvider<CartProvider>(
+                create: (_) => CartProvider(client: _FakeApiClient()),
+              ),
+              ChangeNotifierProvider<OrderProvider>(
+                create: (_) => OrderProvider(client: _FakeApiClient()),
+              ),
+              ChangeNotifierProvider<PrescriptionProvider>.value(
+                value: rxProvider,
+              ),
+            ],
+            child: const MaterialApp(home: ReviewScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Cùng hoạt chất'), findsOneWidget);
+        expect(find.text('Quy cách: Hộp 20 ống uống 10ml'), findsOneWidget);
+        expect(find.text('Quy cách: Hộp 10 gói'), findsOneWidget);
+
+        await tester.ensureVisible(find.text('Calcolife 65mg/ml; 10ml').last);
+        await tester.tap(find.text('Calcolife 65mg/ml; 10ml').last);
+        await tester.pumpAndSettle();
+
+        final selectedCalcolife =
+            rxProvider.reviewItems.firstWhere((item) => item.id == 1);
+        expect(selectedCalcolife.effectiveQuantity, 2);
+        expect(
+          find.text(
+            'Đã quy đổi tự động: 30 Ống ÷ 20 ống/Hộp (Hộp 20 ống uống 10ml) → Đề xuất 2 Hộp',
+          ),
+          findsOneWidget,
+        );
+
+        await tester.ensureVisible(find.text('Eu-dexfen 25mg Oral Solution').last);
+        await tester.tap(find.text('Eu-dexfen 25mg Oral Solution').last);
+        await tester.pumpAndSettle();
+
+        final selectedEudexfen =
+            rxProvider.reviewItems.firstWhere((item) => item.id == 2);
+        expect(selectedEudexfen.effectiveQuantity, 1);
+        expect(
+          find.text(
+            'Đã quy đổi tự động: 10 Gói ÷ 10 gói/Hộp (Hộp 10 gói) → Đề xuất 1 Hộp',
+          ),
+          findsOneWidget,
+        );
+
+        await tester.ensureVisible(find.text('VertiCare 500mg').last);
+        await tester.tap(find.text('VertiCare 500mg').last);
+        await tester.pumpAndSettle();
+
+        final selectedVerticare =
+            rxProvider.reviewItems.firstWhere((item) => item.id == 3);
+        expect(selectedVerticare.effectiveQuantity, 1);
+        expect(
+          find.text(
+            'Đã quy đổi tự động: 20 Viên ÷ 30 viên/Hộp (Hộp 3 vỉ x 10 viên) → Đề xuất 1 Hộp',
+          ),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'ReviewScreen counts unit-mismatched direct matches as in-stock (4/6) and separates notice categories',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 2600);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final rxProvider = PrescriptionProvider(client: _FakeApiClient());
+        // ignore: invalid_use_of_visible_for_testing_member
+        rxProvider.seedPrescriptionForTest(
+          Prescription.fromJson({
+            'id': 32,
+            'prescription_no': 'RX00032',
+            'status': 'PROCESSED',
+            'in_stock_count': 4,
+            'items': [
+              {
+                'id': 1,
+                'detected_name': 'Nizatidin NITIDINE 150mg',
+                'detected_quantity': 10,
+                'detected_unit': 'Ống',
+                'status': 'PARTIAL_MATCH',
+                'unit_mismatch': true,
+                'suggestions': [
+                  {
+                    'medicine_id': 26,
+                    'name': 'NITIDINE 150mg',
+                    'unit': 'Hộp',
+                    'packaging_spec': 'Hộp 10 ống',
+                    'units_per_pack': 10,
+                    'suggested_converted_quantity': 1,
+                    'price': 85000,
+                    'stock': 50,
+                    'match_score': 0.979,
+                    'unit_mismatch': true,
+                  },
+                ],
+              },
+              {
+                'id': 2,
+                'detected_name': 'Calci lactat pentahydrat Calcolife 65mg/ml; 10ml',
+                'detected_quantity': 30,
+                'detected_unit': 'Ống',
+                'status': 'PARTIAL_MATCH',
+                'unit_mismatch': true,
+                'suggestions': [
+                  {
+                    'medicine_id': 27,
+                    'name': 'Calcolife 65mg/ml; 10ml',
+                    'unit': 'Hộp',
+                    'packaging_spec': 'Hộp 20 ống uống 10ml',
+                    'units_per_pack': 20,
+                    'suggested_converted_quantity': 2,
+                    'price': 120000,
+                    'stock': 50,
+                    'match_score': 0.979,
+                    'unit_mismatch': true,
+                  },
+                ],
+              },
+              {
+                'id': 3,
+                'detected_name':
+                    'Glucosamin hydroclorid; Natri chondroitin sulfat Neosamin forte 500mg; 20mg',
+                'detected_quantity': 30,
+                'detected_unit': 'Viên',
+                'status': 'PARTIAL_MATCH',
+                'unit_mismatch': true,
+                'suggestions': [
+                  {
+                    'medicine_id': 28,
+                    'name': 'Neosamin forte 500mg; 20mg',
+                    'unit': 'Hộp',
+                    'packaging_spec': 'Hộp 3 vỉ x 10 viên',
+                    'units_per_pack': 30,
+                    'suggested_converted_quantity': 1,
+                    'price': 150000,
+                    'stock': 50,
+                    'match_score': 0.979,
+                    'unit_mismatch': true,
+                  },
+                ],
+              },
+              {
+                'id': 4,
+                'detected_name': 'Dexketoprofen Eu-dexfen 25mg Oral Solution 25mg',
+                'detected_quantity': 10,
+                'detected_unit': 'Gói',
+                'status': 'PARTIAL_MATCH',
+                'unit_mismatch': true,
+                'suggestions': [
+                  {
+                    'medicine_id': 29,
+                    'name': 'Eu-dexfen 25mg Oral Solution',
+                    'unit': 'Hộp',
+                    'packaging_spec': 'Hộp 10 gói',
+                    'units_per_pack': 10,
+                    'suggested_converted_quantity': 1,
+                    'price': 110000,
+                    'stock': 50,
+                    'match_score': 0.979,
+                    'unit_mismatch': true,
+                  },
+                ],
+              },
+              {
+                'id': 5,
+                'detected_name': 'Vinpocetin Letrofam 10mg',
+                'detected_quantity': 20,
+                'detected_unit': 'Viên',
+                'status': 'NOT_FOUND',
+                'suggestions': [],
+              },
+              {
+                'id': 6,
+                'detected_name': 'Acetylleurine Tanganil 500mg 500m',
+                'detected_quantity': 20,
+                'detected_unit': 'Viên',
+                'status': 'NOT_FOUND',
+                'suggestions': [
+                  {
+                    'medicine_id': 30,
+                    'name': 'VertiCare 500mg',
+                    'unit': 'Hộp',
+                    'packaging_spec': 'Hộp 3 vỉ x 10 viên',
+                    'units_per_pack': 30,
+                    'suggested_converted_quantity': 1,
+                    'price': 95000,
+                    'stock': 50,
+                    'match_score': 1.0,
+                    'match_type': 'SAME_INGREDIENT',
+                    'match_label': 'Cùng hoạt chất',
+                    'unit_mismatch': true,
+                  },
+                ],
+              },
+            ],
+          }),
+        );
+
+        expect(rxProvider.foundInStockCount, 4);
+        expect(rxProvider.selectableCount, 0);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<AuthProvider>(
+                create: (_) => AuthProvider(
+                  client: _FakeApiClient(),
+                  storage: _FakeStorage(),
+                ),
+              ),
+              ChangeNotifierProvider<CartProvider>(
+                create: (_) => CartProvider(client: _FakeApiClient()),
+              ),
+              ChangeNotifierProvider<OrderProvider>(
+                create: (_) => OrderProvider(client: _FakeApiClient()),
+              ),
+              ChangeNotifierProvider<PrescriptionProvider>.value(
+                value: rxProvider,
+              ),
+            ],
+            child: const MaterialApp(home: ReviewScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('4/6'), findsOneWidget);
+        expect(
+          find.textContaining('4 thuốc đã có trong kho nhưng lệch đơn vị'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('1 thuốc có gợi ý cùng hoạt chất'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('1 thuốc chưa tìm thấy trong kho'),
+          findsOneWidget,
+        );
+        expect(find.text('Xác nhận đơn vị'), findsNWidgets(4));
+        expect(find.textContaining('Khớp kho: NITIDINE 150mg'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
       'WebAppFooter shows 4 columns on wide Web >= 900px, hides on < 900px, and Admin SCR-16 shows 3 packaging fields',
       (tester) async {
         tester.view.physicalSize = const Size(1280, 900);
@@ -2525,6 +2900,589 @@ void main() {
         expect(find.byType(MedicineThumbnail), findsOneWidget);
         final img = tester.widget<Image>(find.byType(Image).first);
         expect((img.image as NetworkImage).url, endsWith('/files/medicines/real_11_canxi_vitamin_d.jpg'));
+      },
+    );
+  });
+
+  group('MedicineSearchBarWithSuggestions live autocomplete & screens', () {
+    const utf8Headers = {'content-type': 'application/json; charset=utf-8'};
+
+    testWidgets(
+      'enforces min 2 chars, 250ms debounce, Vietnamese highlight, Esc/outside/X clear, and View All',
+      (tester) async {
+        final ctrl = TextEditingController();
+        addTearDown(ctrl.dispose);
+
+        final fetchCalls = <(String, int)>[];
+        Medicine? selected;
+        String? submitted;
+        String? viewedAll;
+        var cleared = false;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: MedicineSearchBarWithSuggestions(
+                      controller: ctrl,
+                      mode: MedicineSearchMode.customer,
+                      fetchSuggestions: (q, limit) async {
+                        fetchCalls.add((q, limit));
+                        if (q == 'khongco') return const [];
+                        return [
+                          Medicine.fromJson({
+                            'id': 1,
+                            'name': 'Thuốc viêm xoang ABC',
+                            'generic_name': 'Xuyên khung',
+                            'packaging_spec': 'Hộp 10 lọ',
+                            'unit': 'Hộp',
+                            'price': 75000,
+                            'stock_quantity': 25,
+                            'prescription_type': 'OTC',
+                          }),
+                        ];
+                      },
+                      onSelected: (m) => selected = m,
+                      onSubmitted: (q) => submitted = q,
+                      onClear: () => cleared = true,
+                      onViewAll: (q) => viewedAll = q,
+                    ),
+                  ),
+                  const SizedBox(height: 200),
+                  const Text('Outside tap target'),
+                ],
+              ),
+            ),
+          ),
+        );
+
+        // Under 2 chars -> no API call & no dropdown
+        await tester.enterText(find.byType(TextField), 'p');
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(fetchCalls, isEmpty);
+        expect(find.textContaining('Xem tất cả kết quả'), findsNothing);
+
+        // Debounce 250ms: not called at 100ms, called once at >=250ms
+        await tester.enterText(find.byType(TextField), 'viem xoang');
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(fetchCalls, isEmpty);
+
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.pump();
+        expect(fetchCalls, [('viem xoang', 6)]);
+        expect(
+          find.textContaining("Xem tất cả kết quả cho 'viem xoang'"),
+          findsOneWidget,
+        );
+        expect(find.text('Xuyên khung • Hộp 10 lọ'), findsOneWidget);
+        expect(find.text('75.000đ'), findsOneWidget);
+        expect(find.text('OTC'), findsOneWidget);
+
+        // Highlight accent-insensitive substring inside RichText
+        final highlighted = find.byWidgetPredicate((w) {
+          if (w is RichText) {
+            final plain = w.text.toPlainText();
+            if (plain == 'Thuốc viêm xoang ABC' && w.text is TextSpan) {
+              final children = (w.text as TextSpan).children ?? const [];
+              return children.any(
+                (span) =>
+                    span is TextSpan &&
+                    span.text == 'viêm xoang' &&
+                    span.style?.color == AppTheme.primaryDark,
+              );
+            }
+          }
+          return false;
+        });
+        expect(highlighted, findsOneWidget);
+
+        // Esc closes dropdown cleanly
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        expect(
+          find.textContaining("Xem tất cả kết quả cho 'viem xoang'"),
+          findsNothing,
+        );
+
+        // Empty search shows empty message and tapping outside closes dropdown
+        await tester.enterText(find.byType(TextField), 'khongco');
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump();
+        expect(
+          find.text("Không tìm thấy sản phẩm phù hợp với 'khongco'"),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.text('Outside tap target'));
+        await tester.pump();
+        expect(
+          find.text("Không tìm thấy sản phẩm phù hợp với 'khongco'"),
+          findsNothing,
+        );
+
+        // X clears text and calls onClear; ViewAll triggers callback
+        await tester.enterText(find.byType(TextField), 'viem xoang');
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump();
+        await tester.tap(find.text("Xem tất cả kết quả cho 'viem xoang'"));
+        await tester.pump();
+        expect(viewedAll, 'viem xoang');
+
+        await tester.tap(find.byTooltip('Xóa từ khóa'));
+        await tester.pump();
+        expect(ctrl.text, isEmpty);
+        expect(cleared, isTrue);
+
+        // Selecting suggestion invokes onSelected and closes dropdown
+        await tester.enterText(find.byType(TextField), 'viem xoang');
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump();
+        await tester.tap(find.text('Xuyên khung • Hộp 10 lọ'));
+        await tester.pump();
+        expect(selected?.id, 1);
+        expect(
+          find.textContaining("Xem tất cả kết quả cho 'viem xoang'"),
+          findsNothing,
+        );
+        expect(submitted, isNull);
+      },
+    );
+
+    testWidgets(
+      'ignores stale slow API responses and cleans up safely on dispose',
+      (tester) async {
+        final ctrl = TextEditingController();
+        addTearDown(ctrl.dispose);
+
+        final firstCompleter = Completer<List<Medicine>>();
+        final secondCompleter = Completer<List<Medicine>>();
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: MedicineSearchBarWithSuggestions(
+                controller: ctrl,
+                mode: MedicineSearchMode.customer,
+                fetchSuggestions: (q, limit) {
+                  if (q == 'ca') return firstCompleter.future;
+                  return secondCompleter.future;
+                },
+                onSelected: (_) {},
+                onSubmitted: (_) {},
+              ),
+            ),
+          ),
+        );
+
+        await tester.enterText(find.byType(TextField), 'ca');
+        await tester.pump(const Duration(milliseconds: 260));
+        await tester.enterText(find.byType(TextField), 'par');
+        await tester.pump(const Duration(milliseconds: 260));
+
+        // Second request finishes first
+        secondCompleter.complete([
+          Medicine.fromJson({
+            'id': 1,
+            'name': 'Paracetamol Stella 500mg',
+            'price': 40000,
+            'stock': 50,
+          }),
+        ]);
+        await tester.pump();
+        expect(
+          find.text('Paracetamol Stella 500mg', findRichText: true),
+          findsOneWidget,
+        );
+
+        // Slow first request arrives late -> must NOT overwrite newer results
+        firstCompleter.complete([
+          Medicine.fromJson({
+            'id': 27,
+            'name': 'Calcolife 65mg/ml; 10ml',
+            'price': 120000,
+            'stock': 80,
+          }),
+        ]);
+        await tester.pump();
+        expect(
+          find.text('Paracetamol Stella 500mg', findRichText: true),
+          findsOneWidget,
+        );
+        expect(
+          find.text('Calcolife 65mg/ml; 10ml', findRichText: true),
+          findsNothing,
+        );
+
+        // Disposing while overlay is open must cleanly remove OverlayEntry
+        await tester.pumpWidget(const MaterialApp(home: Scaffold(body: SizedBox())));
+        await tester.pump();
+      },
+    );
+
+    testWidgets(
+      'HomeScreen & CatalogScreen navigate to MedicineDetail and Catalog on suggestion / View All',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final seenMedicineSearches = <String?>[];
+        final client = ApiClient(
+          tokenStore: _StaticTokenStore(),
+          httpClient: MockClient((req) async {
+            final p = req.url.path;
+            if (p.endsWith('/categories')) {
+              return http.Response(
+                jsonEncode({
+                  'success': true,
+                  'data': [
+                    {'id': 3, 'name': 'Vitamin - Khoáng chất'},
+                  ],
+                }),
+                200,
+                headers: utf8Headers,
+              );
+            }
+            if (p.endsWith('/medicines/suggestions')) {
+              final q = req.url.queryParameters['q'] ?? '';
+              return http.Response(
+                jsonEncode({
+                  'success': true,
+                  'data': [
+                    if (q.contains('canxi'))
+                      {
+                        'id': 11,
+                        'name': 'Canxi + Vitamin D',
+                        'generic_name': 'Canxi + Vitamin D3',
+                        'packaging_spec': 'Hộp 3 vỉ x 10 viên',
+                        'unit': 'Hộp',
+                        'price': 125000,
+                        'stock_quantity': 89,
+                        'prescription_type': 'OTC',
+                      }
+                    else
+                      {
+                        'id': 1,
+                        'name': 'Paracetamol Stella 500mg',
+                        'generic_name': 'Paracetamol',
+                        'packaging_spec': 'Hộp 10 vỉ x 10 viên',
+                        'unit': 'Hộp',
+                        'price': 40000,
+                        'stock_quantity': 120,
+                        'prescription_type': 'OTC',
+                      },
+                  ],
+                  'meta': {'total': 1},
+                }),
+                200,
+                headers: utf8Headers,
+              );
+            }
+            if (p.endsWith('/medicines/11')) {
+              return http.Response(
+                jsonEncode({
+                  'success': true,
+                  'data': {
+                    'id': 11,
+                    'name': 'Canxi + Vitamin D',
+                    'generic_name': 'Canxi + Vitamin D3',
+                    'unit': 'Hộp',
+                    'packaging_spec': 'Hộp 3 vỉ x 10 viên',
+                    'price': 125000,
+                    'stock': 89,
+                    'sale_classification': 'OTC',
+                    'online_sale_allowed': 1,
+                  },
+                }),
+                200,
+                headers: utf8Headers,
+              );
+            }
+            if (p.endsWith('/medicines/11/eligibility')) {
+              return http.Response(
+                jsonEncode({
+                  'success': true,
+                  'data': {'allowed': true},
+                }),
+                200,
+                headers: utf8Headers,
+              );
+            }
+            if (p.endsWith('/medicines')) {
+              seenMedicineSearches.add(req.url.queryParameters['search']);
+              return http.Response(
+                jsonEncode({
+                  'success': true,
+                  'data': [
+                    {
+                      'id': 1,
+                      'name': 'Paracetamol Stella 500mg',
+                      'unit': 'Hộp',
+                      'price': 40000,
+                      'stock': 120,
+                      'sale_classification': 'OTC',
+                    },
+                  ],
+                  'meta': {'total': 1},
+                }),
+                200,
+                headers: utf8Headers,
+              );
+            }
+            return http.Response(
+              jsonEncode({'success': true, 'data': []}),
+              200,
+              headers: utf8Headers,
+            );
+          }),
+        );
+
+        final authProvider = AuthProvider(
+          client: client,
+          storage: _PreloadedStorage(
+            initialUser: const UserProfile(
+              id: 2,
+              fullName: 'Khách Demo',
+              email: 'user@aipharmacy.vn',
+            ),
+          ),
+        );
+        await authProvider.bootstrap();
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              Provider<ApiClient>.value(value: client),
+              ChangeNotifierProvider.value(value: authProvider),
+              ChangeNotifierProvider(create: (_) => MedicineProvider(client: client)),
+              ChangeNotifierProvider(create: (_) => CartProvider(client: client)),
+              ChangeNotifierProvider(create: (_) => OrderProvider(client: client)),
+            ],
+            child: MaterialApp(
+              routes: {
+                '/': (_) => const HomeScreen(),
+                '/catalog': (_) => const HomeScreen(initialSection: 1),
+              },
+              onGenerateRoute: (settings) {
+                if (settings.name == '/medicine/11') {
+                  return MaterialPageRoute(
+                    builder: (_) => const MedicineDetailScreen(medicineId: 11),
+                  );
+                }
+                return null;
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.enterText(find.byType(TextField), 'canxi');
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Canxi + Vitamin D3 • Hộp 3 vỉ x 10 viên'), findsOneWidget);
+        await tester.tap(find.text('Canxi + Vitamin D3 • Hộp 3 vỉ x 10 viên'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(MedicineDetailScreen), findsOneWidget);
+        expect(find.text('Canxi + Vitamin D'), findsWidgets);
+
+        // Return to HomeScreen and click "Xem tất cả kết quả..." -> opens CatalogScreen
+        Navigator.of(tester.element(find.byType(MedicineDetailScreen))).pop();
+        await tester.pumpAndSettle();
+
+        await tester.enterText(find.byType(TextField), 'paracetamol');
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text("Xem tất cả kết quả cho 'paracetamol'"));
+        await tester.pumpAndSettle();
+
+        expect(seenMedicineSearches, contains('paracetamol'));
+        expect(find.text('Danh mục sản phẩm'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'AdminScreen Medicines & Inventory live search shows Đang ẩn / Stock and opens edit modals cleanly',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final hiddenMedicine = {
+          'id': 88,
+          'category_id': 1,
+          'name': 'Thuốc Cũ Ngừng Bán',
+          'generic_name': 'Hoạt chất cũ',
+          'unit': 'Hộp',
+          'packaging_spec': 'Hộp 2 vỉ x 10 viên',
+          'price': 48000,
+          'stock_quantity': 12,
+          'stock': 12,
+          'is_active': false,
+          'sale_classification': 'OTC',
+          'prescription_type': 'OTC',
+          'online_sale_allowed': 1,
+        };
+        final canxiMedicine = {
+          'id': 11,
+          'category_id': 3,
+          'medicine_id': 11,
+          'medicine_name': 'Canxi + Vitamin D',
+          'name': 'Canxi + Vitamin D',
+          'generic_name': 'Canxi + D3',
+          'unit': 'Hộp',
+          'packaging_spec': 'Hộp 3 vỉ x 10 viên',
+          'price': 125000,
+          'stock_quantity': 89,
+          'stock': 89,
+          'quantity': 89,
+          'is_active': true,
+          'sale_classification': 'OTC',
+          'prescription_type': 'OTC',
+        };
+
+        final client = ApiClient(
+          tokenStore: _StaticTokenStore(),
+          httpClient: MockClient((req) async {
+            final p = req.url.path;
+            if (p.endsWith('/auth/me')) {
+              return http.Response(
+                jsonEncode({
+                  'success': true,
+                  'data': {
+                    'id': 1,
+                    'full_name': 'Admin Search',
+                    'email': 'admin@aipharmacy.vn',
+                    'role': 'ADMIN',
+                  },
+                }),
+                200,
+                headers: utf8Headers,
+              );
+            }
+            if (p.endsWith('/admin/medicines')) {
+              final q = req.url.queryParameters['q'] ?? '';
+              return http.Response(
+                jsonEncode({
+                  'success': true,
+                  'data': q == 'cu' ? [hiddenMedicine] : [canxiMedicine],
+                  'meta': {'total': 1},
+                }),
+                200,
+                headers: utf8Headers,
+              );
+            }
+            if (p.endsWith('/admin/inventory')) {
+              return http.Response(
+                jsonEncode({
+                  'success': true,
+                  'data': [canxiMedicine],
+                  'meta': {'total': 1},
+                }),
+                200,
+                headers: utf8Headers,
+              );
+            }
+            if (p.endsWith('/categories')) {
+              return http.Response(
+                jsonEncode({
+                  'success': true,
+                  'data': [
+                    {'id': 1, 'name': 'Giảm đau'},
+                    {'id': 3, 'name': 'Vitamin - Khoáng chất'},
+                  ],
+                }),
+                200,
+                headers: utf8Headers,
+              );
+            }
+            return http.Response(
+              jsonEncode({'success': true, 'data': []}),
+              200,
+              headers: utf8Headers,
+            );
+          }),
+        );
+
+        final authProvider = AuthProvider(
+          client: client,
+          storage: _PreloadedStorage(
+            initialUser: const UserProfile(
+              id: 1,
+              fullName: 'Admin Search',
+              email: 'admin@aipharmacy.vn',
+              role: 'ADMIN',
+            ),
+          ),
+        );
+        await authProvider.bootstrap();
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              Provider<ApiClient>.value(value: client),
+              ChangeNotifierProvider.value(value: authProvider),
+            ],
+            child: const MaterialApp(home: AdminScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Tab Quản lý thuốc -> search "cu" -> displays hidden medicine & Đang ẩn -> opens Chỉnh sửa thuốc
+        await tester.tap(find.widgetWithText(ListTile, 'Quản lý thuốc'));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.descendant(
+            of: find.byKey(const ValueKey('admin-medicines-search-bar')),
+            matching: find.byType(TextField),
+          ),
+          'cu',
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump();
+
+        expect(find.text('Đang ẩn'), findsOneWidget);
+        expect(find.text('Tồn: 12'), findsOneWidget);
+        await tester.tap(find.text('Tồn: 12'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Chỉnh sửa thuốc'), findsOneWidget);
+        expect(find.text("Xem tất cả kết quả cho 'cu'"), findsNothing);
+        await tester.tap(find.byTooltip('Đóng'));
+        await tester.pumpAndSettle();
+
+        // Tab Tồn kho -> search "canxi" -> displays Còn 89 Hộp -> opens Cập nhật tồn kho
+        await tester.tap(find.widgetWithText(ListTile, 'Tồn kho'));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.descendant(
+            of: find.byKey(const ValueKey('admin-inventory-search-bar')),
+            matching: find.byType(TextField),
+          ),
+          'canxi',
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump();
+
+        expect(find.text('Còn 89 Hộp'), findsWidgets);
+        await tester.tap(find.text('Canxi + D3 • Hộp 3 vỉ x 10 viên'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Tồn kho · Canxi + Vitamin D'), findsOneWidget);
+        expect(find.text('Lưu tồn kho'), findsOneWidget);
       },
     );
   });

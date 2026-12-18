@@ -64,6 +64,17 @@ class MedicineApi {
     final data = await _client.get('/categories');
     return _parseList(data, MedicineCategory.fromJson);
   }
+
+  /// Gợi ý tìm kiếm sản phẩm tức thì cho khách hàng (chỉ thuốc đang bán).
+  Future<List<Medicine>> suggestions(String query, {int limit = 6}) async {
+    final q = query.trim();
+    if (q.isEmpty) return const [];
+    final raw = await _client.getRaw(
+      '/medicines/suggestions',
+      query: {'q': q, 'limit': limit},
+    );
+    return _parseList(raw['data'], Medicine.fromJson);
+  }
 }
 
 /// Đọc một danh sách JSON thành model, bỏ qua phần tử sai kiểu.
@@ -443,25 +454,43 @@ class AdminApi {
   Future<({List<Medicine> items, int total})> listMedicines({
     String? search,
     int page = 1,
+    int limit = 50,
   }) async {
-    final raw = await _client.getRaw('/medicines',
-        query: {'search': search, 'page': page, 'limit': 50},
-        authenticated: true);
+    final raw = await _client.getRaw(
+      '/admin/medicines',
+      query: {'q': search, 'search': search, 'page': page, 'limit': limit},
+      authenticated: true,
+    );
     final items = _parseList(raw['data'], Medicine.fromJson);
     return (items: items, total: _parseTotal(raw['meta']) ?? items.length);
+  }
+
+  Future<List<Medicine>> suggestMedicines(String query, {int limit = 6}) async {
+    final q = query.trim();
+    if (q.isEmpty) return const [];
+    final res = await listMedicines(search: q, page: 1, limit: limit);
+    return res.items;
   }
 
   Future<({List<Medicine> items, int total})> listInventory({
     String? search,
     int page = 1,
+    int limit = 50,
   }) async {
     final raw = await _client.getRaw(
       '/admin/inventory',
-      query: {'search': search, 'page': page, 'limit': 50},
+      query: {'q': search, 'search': search, 'page': page, 'limit': limit},
       authenticated: true,
     );
     final items = _parseList(raw['data'], Medicine.fromJson);
     return (items: items, total: _parseTotal(raw['meta']) ?? items.length);
+  }
+
+  Future<List<Medicine>> suggestInventory(String query, {int limit = 6}) async {
+    final q = query.trim();
+    if (q.isEmpty) return const [];
+    final res = await listInventory(search: q, page: 1, limit: limit);
+    return res.items;
   }
 
   Future<String> uploadMedicineImage({

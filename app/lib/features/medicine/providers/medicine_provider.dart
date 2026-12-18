@@ -114,6 +114,10 @@ class MedicineProvider extends ChangeNotifier {
     await load();
   }
 
+  /// Gợi ý tìm kiếm tức thì tối đa [limit] sản phẩm đang bán.
+  Future<List<Medicine>> suggest(String query, {int limit = 6}) =>
+      _api.suggestions(query, limit: limit);
+
   /// Lọc theo danh mục. Truyền null để bỏ lọc.
   Future<void> filterByCategory(int? categoryId) async {
     _categoryId = categoryId;

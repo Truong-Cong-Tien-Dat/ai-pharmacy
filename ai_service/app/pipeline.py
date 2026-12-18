@@ -17,11 +17,19 @@ from .engines import (
     RapidOcrEngine,
     VietOcrEngine,
     YoloDetector,
+    deskew_for_boxes,
     load_image,
     segment_row_lines,
     segment_text_lines,
+    split_wide_ocr_span,
 )
-from .parsing import DetectedMedicine, parse_lines, parse_medicine_row
+from .parsing import (
+    DetectedMedicine,
+    filter_section_boxes,
+    parse_lines,
+    parse_medicine_row,
+    sanitize_ocr_text,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +64,9 @@ class ScanPipeline:
 
         # --- Stage 1: phát hiện dòng thuốc ------------------------------
         boxes = self._detector.detect_rows(image) if self._detector.available() else []
-        if not boxes:
+        if boxes:
+            image, boxes = deskew_for_boxes(image, boxes)
+        else:
             warnings.append(
                 "Không dùng YOLO (thiếu model hoặc không phát hiện được dòng thuốc); "
                 "OCR toàn ảnh."
@@ -76,43 +86,62 @@ class ScanPipeline:
                 None,
             )
             if vietocr_engine is not None:
-                box_groups: list[tuple[tuple[int, int, int, int], list[list]]] = []
-                all_spans = []
+                box_groups: list[tuple[tuple[int, int, int, int], list[list[tuple[int, int]]]]] = []
+                all_chunks = []
                 for box in boxes:
                     x1, y1, x2, y2 = box
                     crop = image.crop((x1, y1, x2, y2))
                     line_groups = segment_row_lines(crop)
-                    box_groups.append((box, line_groups))
+                    row_struct: list[list[tuple[int, int]]] = []
                     for grp in line_groups:
-                        all_spans.extend(grp)
+                        grp_spans: list[tuple[int, int]] = []
+                        for sp in grp:
+                            chunks = split_wide_ocr_span(sp)
+                            start = len(all_chunks)
+                            all_chunks.extend(chunks)
+                            grp_spans.append((start, len(chunks)))
+                        row_struct.append(grp_spans)
+                    box_groups.append((box, row_struct))
 
                 decoded = (
-                    vietocr_engine.read_batch(all_spans)
+                    vietocr_engine.read_batch(all_chunks)
                     if hasattr(vietocr_engine, "read_batch")
-                    else [" ".join(vietocr_engine.read(sp)).strip() for sp in all_spans]
+                    else [" ".join(vietocr_engine.read(sp)).strip() for sp in all_chunks]
                 )
-                pos = 0
-                for (x1, y1, x2, y2), line_groups in box_groups:
+                raw_box_entries: list[tuple[tuple[int, int, int, int], list[str]]] = []
+                for box, row_struct in box_groups:
                     crop_lines = []
-                    for grp in line_groups:
-                        cnt = len(grp)
-                        vals = [
-                            v.strip()
-                            for v in decoded[pos : pos + cnt]
-                            if v and v.strip()
-                        ]
-                        pos += cnt
+                    for grp_spans in row_struct:
+                        vals = []
+                        for start, cnt in grp_spans:
+                            joined = sanitize_ocr_text(
+                                " ".join(
+                                    v.strip()
+                                    for v in decoded[start : start + cnt]
+                                    if v and v.strip()
+                                )
+                            )
+                            if joined:
+                                vals.append(joined)
                         if vals:
                             crop_lines.append(" | ".join(vals))
                     if crop_lines:
+                        raw_box_entries.append((box, crop_lines))
+
+                filtered_entries = filter_section_boxes(raw_box_entries)
+                for (x1, y1, x2, y2), crop_lines in filtered_entries:
+                    if settings.debug:
+                        logger.debug("YOLO box (%d,%d,%d,%d) OCR=%s", x1, y1, x2, y2, crop_lines)
+                    parsed_item = parse_medicine_row(crop_lines)
+                    if parsed_item is not None:
                         lines.extend(crop_lines)
-                        parsed_item = parse_medicine_row(crop_lines)
-                        if parsed_item is not None:
-                            parsed_item.row_id = f"row_{len(detected_rows)+1:03d}"
-                            parsed_item.bbox = [x1, y1, x2, y2]
-                            detected_rows.append(parsed_item)
-                        engine_used = vietocr_engine.name
+                        parsed_item.row_id = f"row_{len(detected_rows)+1:03d}"
+                        parsed_item.bbox = [x1, y1, x2, y2]
+                        detected_rows.append(parsed_item)
+                if raw_box_entries:
+                    engine_used = vietocr_engine.name
             else:
+                raw_box_entries = []
                 for box in boxes:
                     x1, y1, x2, y2 = box
                     crop = image.crop((x1, y1, x2, y2))
@@ -121,15 +150,18 @@ class ScanPipeline:
                             continue
                         crop_lines = engine.read(crop)
                         if crop_lines:
-                            lines.extend(crop_lines)
-                            for item in parse_lines(crop_lines):
-                                item.row_id = f"row_{len(detected_rows)+1:03d}"
-                                item.bbox = [x1, y1, x2, y2]
-                                detected_rows.append(item)
+                            raw_box_entries.append((box, crop_lines))
                             engine_used = engine.name
                             break
                     else:
                         logger.debug("Bỏ qua crop không OCR được: %s", box)
+                for (x1, y1, x2, y2), crop_lines in filter_section_boxes(raw_box_entries):
+                    parsed_item = parse_medicine_row(crop_lines)
+                    if parsed_item is not None:
+                        lines.extend(crop_lines)
+                        parsed_item.row_id = f"row_{len(detected_rows)+1:03d}"
+                        parsed_item.bbox = [x1, y1, x2, y2]
+                        detected_rows.append(parsed_item)
 
         if not lines:
             # OCR cả ảnh: hoặc không có bbox, hoặc OCR từng crop thất bại.

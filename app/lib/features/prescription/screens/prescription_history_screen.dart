@@ -179,7 +179,7 @@ class _PrescriptionCard extends StatelessWidget {
               else ...[
                 Text(
                   '${prescription.items.length} thuốc • '
-                  '${prescription.matchedCount}/${prescription.availableCount} có trong kho',
+                  '${prescription.displayInStockCount}/${prescription.availableCount} có trong kho',
                   style: const TextStyle(
                     fontSize: 14,
                     color: AppTheme.textBody,

@@ -292,5 +292,143 @@ void main() {
         isNull,
       );
     });
+
+    test('quy đổi Ống / ampoule / sachet / Gói sang Hộp làm tròn lên đúng quy cách', () {
+      expect(matcher.normalizeUnitGroup('amp'), 'Ống');
+      expect(matcher.normalizeUnitGroup('ampoule'), 'Ống');
+      expect(matcher.normalizeUnitGroup('sachet'), 'Gói');
+
+      expect(
+        matcher.computeSuggestedConvertedQuantity(
+          detectedQuantity: 30,
+          detectedUnit: 'Ống',
+          dbUnit: 'Hộp',
+          unitsPerPack: 20,
+        ),
+        2,
+      );
+      expect(
+        matcher.computeSuggestedConvertedQuantity(
+          detectedQuantity: 10,
+          detectedUnit: 'ampoule',
+          dbUnit: 'Hộp',
+          unitsPerPack: 10,
+        ),
+        1,
+      );
+      expect(
+        matcher.computeSuggestedConvertedQuantity(
+          detectedQuantity: 25,
+          detectedUnit: 'sachet',
+          dbUnit: 'Hộp',
+          unitsPerPack: 10,
+        ),
+        3,
+      );
+    });
+  });
+
+  group('extractTrailingQuantityAndUnit & multi-word ingredient match', () {
+    test('tách chính xác x <số lượng> <đơn vị> ở cuối tên thuốc dài', () {
+      final resNeosamin = matcher.extractTrailingQuantityAndUnit(
+        '3/ Glucosamin hydroclorid; Natri chondroitin sulfat Neosamin forte 500mg; 20mg x 30 viên',
+      );
+      expect(
+        resNeosamin.cleanName,
+        '3/ Glucosamin hydroclorid; Natri chondroitin sulfat Neosamin forte 500mg; 20mg',
+      );
+      expect(resNeosamin.quantity, 30);
+      expect(resNeosamin.unit, 'Viên');
+
+      final resOng = matcher.extractTrailingQuantityAndUnit(
+        'Calcolife 65mg/ml; 10ml x 30 ống',
+      );
+      expect(resOng.cleanName, 'Calcolife 65mg/ml; 10ml');
+      expect(resOng.quantity, 30);
+      expect(resOng.unit, 'Ống');
+
+      final resSachet = matcher.extractTrailingQuantityAndUnit(
+        'Oral Solution 25mg x 10 sachet',
+      );
+      expect(resSachet.cleanName, 'Oral Solution 25mg');
+      expect(resSachet.quantity, 10);
+      expect(resSachet.unit, 'Gói');
+
+      final resPlain = matcher.extractTrailingQuantityAndUnit('Amoxicillin 500mg');
+      expect(resPlain.cleanName, 'Amoxicillin 500mg');
+      expect(resPlain.quantity, isNull);
+      expect(resPlain.unit, isNull);
+    });
+
+    test('nhận diện cùng hoạt chất Acetylleucine và tránh dương tính giả muối/10mg', () {
+      final compAcetyl = matcher.compareIngredients(
+        matcher.extractIngredients('Acetylleucine Tanganil 500mg 500mg'),
+        matcher.extractIngredients('Acetylleucine'),
+      );
+      expect(compAcetyl, isNotNull);
+      expect(compAcetyl!.isSame, isTrue);
+      expect(compAcetyl.matchType, 'SAME_INGREDIENT');
+      expect(compAcetyl.label, 'Cùng hoạt chất');
+
+      final compVinpocetin = matcher.compareIngredients(
+        matcher.extractIngredients('Vinpocetin Letrofam 10mg'),
+        matcher.extractIngredients('Loratadine'),
+      );
+      expect(compVinpocetin, isNull);
+
+      final compSalt = matcher.compareIngredients(
+        matcher.extractIngredients('Natri'),
+        matcher.extractIngredients('Natri chondroitin sulfat'),
+      );
+      expect(compSalt, isNull);
+
+      final compCalci = matcher.compareIngredients(
+        matcher.extractIngredients('Calci lactat pentahydrat'),
+        matcher.extractIngredients('Canxi'),
+      );
+      expect(compCalci, isNull);
+    });
+
+    test('fuzzy token matching nhận diện Asytvilleucine -> Acetylleucine và loại Letrofam', () {
+      final parsedAcetyl = matcher.extractTrailingQuantityAndUnit(
+        "G' Asytvilleucine Tanganil 500mg 500mly sau Ấn | x 20 viên",
+      );
+      expect(
+        parsedAcetyl.cleanName,
+        "G' Asytvilleucine Tanganil 500mg 500mly sau Ấn",
+      );
+      expect(parsedAcetyl.quantity, 20);
+      expect(parsedAcetyl.unit, 'Viên');
+
+      final fuzzyMatch = matcher.compareIngredients(
+        matcher.extractIngredients(parsedAcetyl.cleanName),
+        matcher.extractIngredients('Acetylleucine'),
+      );
+      expect(fuzzyMatch, isNotNull);
+      expect(fuzzyMatch!.isSame, isTrue);
+      expect(fuzzyMatch.matchType, 'SAME_INGREDIENT');
+      expect(fuzzyMatch.label, 'Cùng hoạt chất');
+
+      final parsedLetrofam = matcher.extractTrailingQuantityAndUnit(
+        '5// Yinyocein Letrofam 10 mắng ? chiều) sau án | x 20 viên',
+      );
+      expect(parsedLetrofam.quantity, 20);
+      expect(parsedLetrofam.unit, 'Viên');
+      for (final other in [
+        'Acetylleucine',
+        'Loratadine',
+        'Cetirizine',
+        'Nizatidin',
+        'Dexketoprofen',
+      ]) {
+        expect(
+          matcher.compareIngredients(
+            matcher.extractIngredients(parsedLetrofam.cleanName),
+            matcher.extractIngredients(other),
+          ),
+          isNull,
+        );
+      }
+    });
   });
 }

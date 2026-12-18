@@ -16,6 +16,7 @@ import '../../core/utils/formatters.dart';
 import '../../shared/models/models.dart';
 import '../../shared/services/api_services.dart';
 import '../../shared/widgets/common_widgets.dart';
+import '../../shared/widgets/medicine_search_bar.dart';
 import '../auth/providers/auth_provider.dart';
 
 class AdminScreen extends StatefulWidget {
@@ -624,26 +625,17 @@ class _AdminScreenState extends State<AdminScreen> {
           style: TextStyle(fontSize: 14, color: AppTheme.textSecondary),
         ),
         const SizedBox(height: 18),
-        Container(
-          decoration: AppTheme.softCardDecoration(radius: 16),
-          child: TextField(
-            controller: _medicineSearch,
-            textInputAction: TextInputAction.search,
-            onSubmitted: (_) => _load(),
-            decoration: InputDecoration(
-              hintText: 'Tìm tên thuốc, hoạt chất hoặc nhà sản xuất...',
-              prefixIcon: const Icon(Icons.search_rounded, color: AppTheme.primary),
-              suffixIcon: IconButton(
-                tooltip: 'Tìm kiếm',
-                onPressed: _load,
-                icon: const Icon(Icons.arrow_forward_rounded),
-              ),
-              border: InputBorder.none,
-              enabledBorder: InputBorder.none,
-              focusedBorder: InputBorder.none,
-              filled: false,
-            ),
-          ),
+        MedicineSearchBarWithSuggestions(
+          key: const ValueKey('admin-medicines-search-bar'),
+          controller: _medicineSearch,
+          mode: MedicineSearchMode.adminMedicine,
+          hintText: 'Tìm tên thuốc, hoạt chất hoặc nhà sản xuất...',
+          fetchSuggestions: (query, limit) =>
+              _api.suggestMedicines(query, limit: limit),
+          onSelected: (medicine) => _editMedicine(medicine),
+          onSubmitted: (_) => _load(),
+          onClear: _load,
+          onViewAll: (_) => _load(),
         ),
         const SizedBox(height: 22),
         if (_medicines.isEmpty)
@@ -710,6 +702,11 @@ class _AdminScreenState extends State<AdminScreen> {
                         ? AppTheme.primary
                         : AppTheme.warning,
                   ),
+                  if (!medicine.isActive)
+                    const StatusBadge(
+                      label: 'Đang ẩn',
+                      color: AppTheme.textSecondary,
+                    ),
                   Text(
                     '${formatPrice(medicine.price)} / ${medicine.unit}',
                     style: const TextStyle(
@@ -839,26 +836,17 @@ class _AdminScreenState extends State<AdminScreen> {
           style: TextStyle(fontSize: 14, color: AppTheme.textSecondary),
         ),
         const SizedBox(height: 18),
-        Container(
-          decoration: AppTheme.softCardDecoration(radius: 16),
-          child: TextField(
-            controller: _medicineSearch,
-            textInputAction: TextInputAction.search,
-            onSubmitted: (_) => _load(),
-            decoration: InputDecoration(
-              hintText: 'Tìm tên thuốc, hoạt chất hoặc nhà sản xuất...',
-              prefixIcon: const Icon(Icons.search_rounded, color: AppTheme.primary),
-              suffixIcon: IconButton(
-                tooltip: 'Tìm kiếm',
-                onPressed: _load,
-                icon: const Icon(Icons.arrow_forward_rounded),
-              ),
-              border: InputBorder.none,
-              enabledBorder: InputBorder.none,
-              focusedBorder: InputBorder.none,
-              filled: false,
-            ),
-          ),
+        MedicineSearchBarWithSuggestions(
+          key: const ValueKey('admin-inventory-search-bar'),
+          controller: _medicineSearch,
+          mode: MedicineSearchMode.adminInventory,
+          hintText: 'Tìm tên thuốc, hoạt chất hoặc nhà sản xuất...',
+          fetchSuggestions: (query, limit) =>
+              _api.suggestInventory(query, limit: limit),
+          onSelected: (medicine) => _editStock(medicine),
+          onSubmitted: (_) => _load(),
+          onClear: _load,
+          onViewAll: (_) => _load(),
         ),
         const SizedBox(height: 22),
         if (_inventory.isEmpty)

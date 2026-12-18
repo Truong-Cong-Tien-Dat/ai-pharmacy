@@ -15,10 +15,11 @@ Future<Response> onRequest(RequestContext context) async {
   final query = context.request.uri.queryParameters;
   final page = Validator.pageParam(context);
   final limit = Validator.limitParam(context, fallback: 50, max: 100);
-  final search = query['search']?.trim();
+  final search = (query['q'] ?? query['search'])?.trim();
 
   final result = await app.medicineRepository.listInventory(
     search: (search == null || search.isEmpty) ? null : search,
+    activeOnly: false,
     page: page,
     limit: limit,
   );
